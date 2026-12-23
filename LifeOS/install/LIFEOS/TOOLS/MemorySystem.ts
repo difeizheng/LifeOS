@@ -115,6 +115,8 @@ export interface FindResult {
 export interface FindOptions {
   topK?: number;
   type?: MemoryTypeName;
+  /** Match CJK text by character bigrams. Default true: find() is a deliberate search. */
+  cjk?: boolean;
 }
 
 // ── Tier audit / observability ──
@@ -888,10 +890,12 @@ export function add(item: TypedItem): AddResult {
 export function find(query: string, options: FindOptions = {}): FindResult[] {
   const topK = options.topK ?? 5;
   const typeFilter = options.type;
+  const cjk = options.cjk ?? true;
 
   const ctx = getRelevantContext(query, {
     topK,
     typeFilter,
+    cjk,
   });
 
   return ctx.results.map((r: RelevantResultItem) => ({

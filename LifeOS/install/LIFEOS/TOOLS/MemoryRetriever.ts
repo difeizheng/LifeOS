@@ -311,12 +311,33 @@ function discoverLearningNotes(limit?: number): KnowledgeNote[] {
 // BM25-lite Scoring
 // ============================================================================
 
-function tokenize(text: string): string[] {
-  return text
+// CJK text carries no spaces to split on, and the ASCII-only replace below strips
+// every such character — a Chinese query tokenized to zero terms, leaving the whole
+// Chinese-language corpus unsearchable. Opting in indexes each CJK run as its
+// overlapping character bigrams (老段画像 → 老段, 段画, 画像): no dictionary needed,
+// and the query and the note share the segmentation so they still meet.
+//
+// Off by default. Deliberate searches opt in; the per-turn injection path does not:
+// a casual Chinese prompt shares function-word bigrams with nearly every note, and
+// at that path's 0.20 threshold it pulled in 1–4 unrelated excerpts per turn
+// (measured 2026-12-23).
+const CJK_RUN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]+/gu;
+
+function tokenize(text: string, options: { cjk?: boolean } = {}): string[] {
+  const tokens = text
     .toLowerCase()
     .replace(/[^a-z0-9\s-]/g, " ")
     .split(/\s+/)
     .filter((t) => t.length > 1);
+
+  if (!options.cjk) return tokens;
+
+  for (const run of text.matchAll(CJK_RUN)) {
+    const chars = Array.from(run[0]);
+    for (let i = 0; i + 1 < chars.length; i++) tokens.push(chars[i] + chars[i + 1]);
+  }
+
+  return tokens;
 }
 
 function computeBM25(
@@ -684,18 +705,20 @@ function discoverAllItems(): KnowledgeNote[] {
  *   threshold    — minimum BM25 score; below → empty (default 0.20)
  *   excerptChars — max excerpt length per result (default 500)
  *   typeFilter   — restrict to one type
+ *   cjk          — match CJK text by character bigrams (default false)
  */
 export function getRelevantContext(
   query: string,
-  options: { topK?: number; threshold?: number; excerptChars?: number; typeFilter?: string } = {},
+  options: { topK?: number; threshold?: number; excerptChars?: number; typeFilter?: string; cjk?: boolean } = {},
 ): GetRelevantContextResult {
   const topK = options.topK ?? RELEVANT_DEFAULT_TOP_K;
   const threshold = options.threshold ?? RELEVANT_DEFAULT_THRESHOLD;
   const excerptChars = options.excerptChars ?? RELEVANT_EXCERPT_CHARS;
   const typeFilter = options.typeFilter;
+  const cjk = options.cjk ?? false;
 
   // Cache check — key on query + options
-  const cacheKey = JSON.stringify({ q: query.trim().toLowerCase(), topK, threshold, excerptChars, typeFilter });
+  const cacheKey = JSON.stringify({ q: query.trim().toLowerCase(), topK, threshold, excerptChars, typeFilter, cjk });
   const cached = relevantCache.get(cacheKey);
   if (cached && Date.now() - cached.ts < RELEVANT_CACHE_TTL_MS) {
     return { ...cached.result, cached: true };
@@ -703,7 +726,7 @@ export function getRelevantContext(
 
   const empty: GetRelevantContextResult = { results: [], markdownBlock: "", totalSearched: 0, cached: false };
 
-  const queryTerms = tokenize(query);
+  const queryTerms = tokenize(query, { cjk });
   if (queryTerms.length === 0) {
     relevantCache.set(cacheKey, { ts: Date.now(), result: empty });
     return empty;
@@ -801,6 +824,7 @@ OPTIONS:
 
 SEARCH:
   BM25-style keyword matching + tag co-occurrence scoring.
+  Chinese/Japanese queries match by character bigrams (no segmentation dictionary).
   Searches MEMORY/KNOWLEDGE/{People,Companies,Ideas,Research}/*.md  [knowledge]
   and MEMORY/LEARNING/ recursively                                  [learning]
   Each hit is tagged with its class. Learning notes are historical records
@@ -879,7 +903,7 @@ async function main(): Promise<void> {
   const avgDocLength = notes.reduce((sum, n) => sum + n.wordCount, 0) / notes.length;
 
   // Tokenize query
-  const queryTerms = tokenize(query);
+  const queryTerms = tokenize(query, { cjk: true });
   if (queryTerms.length === 0) {
     console.error("Error: Query produced no searchable terms after tokenization.");
     process.exit(1);
