@@ -27,7 +27,28 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs';
 import { createHash } from 'crypto';
 import { join } from 'path';
-import { homedir } from 'os';
+import { getClaudeDir, lifeosPath, loadSecrets } from '../../../LIFEOS/TOOLS/Paths';
+
+/**
+ * A GitHub source names its repo either as one "owner/name" slug in `repo` (a github.com/ prefix is allowed) or,
+ * for older entries, as separate `owner` and `repo` (bare name) fields.
+ * Returns the API slug and the bare name.
+ */
+export function repoSlug(source: { owner?: string; repo?: string }): { slug: string; name: string } {
+  const repo = (source.repo ?? '').replace(/^(?:https?:\/\/)?github\.com\//, '').replace(/\.git$/, '');
+  if (repo.includes('/')) return { slug: repo, name: repo.split('/').pop()! };
+  return { slug: source.owner ? `${source.owner}/${repo}` : repo, name: repo };
+}
+
+/**
+ * Seen-state key for one repo's commits or releases. It is keyed on the full owner/name slug, so a fork and its
+ * upstream with the same bare name keep separate markers. `legacy` is the old bare-name key, read only when the
+ * slug key is absent, so an existing install carries its last-seen marker over instead of re-reporting the window.
+ */
+export function repoStateKey(source: { owner?: string; repo?: string }, kind: 'commits' | 'releases'): { key: string; legacy: string } {
+  const { slug, name } = repoSlug(source);
+  return { key: `github_${slug}_${kind}`, legacy: `github_${name}_${kind}` };
+}
 
 // Types
 interface Source {
@@ -43,6 +64,7 @@ interface Source {
   note?: string;
   site?: string;          // human-facing page (feeds): shown instead of raw feed url
   link_pattern?: string;  // indexes: regex matching post URLs on the index page
+  max_links?: number;     // indexes and feeds: how many links or items one fetch may yield (default 25 for an index, 10 for a feed)
 }
 
 interface Sources {
@@ -68,6 +90,7 @@ interface Update {
   version?: string;
   priority: 'HIGH' | 'MEDIUM' | 'LOW';
   recommendation?: string;
+  rebaseline?: boolean; // a hash-scheme re-baseline, not new content (#2841): always LOW
 }
 
 interface State {
@@ -84,30 +107,135 @@ interface State {
 }
 
 // Config
-const HOME = homedir();
-const SKILL_DIR = join(HOME, '.claude', 'skills', 'Upgrade');
-const STATE_DIR = join(SKILL_DIR, 'State');
+const SKILL_DIR = join(getClaudeDir(), 'skills', 'Upgrade');
+// Monitoring state is install data, so it lives in the USER extension, never in the skill.
+const STATE_DIR = lifeosPath('USER', 'CUSTOMIZATIONS', 'SKILLS', 'Upgrade', 'State');
 const STATE_FILE = join(STATE_DIR, 'last-check.json');
 const SOURCES_FILE = join(SKILL_DIR, 'sources.json');
 
 // Parse args
-const args = process.argv.slice(2);
-const daysArg = args.find(a => !a.startsWith('--'));
-const DAYS = daysArg ? parseInt(daysArg) : 30; // Default to 30 days for comprehensive review
-const FORCE = args.includes('--force');
-const LOG_DIR = join(SKILL_DIR, 'Logs');
+// public issue #2290, @gjaworski86: --help, typos and unknown flags used to run a full scan and
+// move last-check.json forward; a non-numeric day count made new Date(NaN).toISOString() throw.
+export const USAGE = `Usage: bun Tools/Anthropic.ts [days] [--force]
+       bun Tools/Anthropic.ts --help
+
+  days     Look-back window in days, a positive integer (default 30)
+  --force  Re-report items even when unchanged since the last check
+  --help   Print this usage and exit (no fetch, no state saved)`;
+
+export type ParsedArgs =
+  | { days: number; force: boolean }
+  | { help: true }
+  | { error: string };
+
+/** Pure argv parser: accepts one positive integer day count, --force, and --help/-h; nothing else. */
+export function parseArgs(argv: string[]): ParsedArgs {
+  let days = 30; // Default to 30 days for comprehensive review
+  let force = false;
+  let daysSeen = false;
+  for (const a of argv) {
+    if (a === '--help' || a === '-h') return { help: true };
+  }
+  for (const a of argv) {
+    if (a === '--force') { force = true; continue; }
+    if (a.startsWith('-')) return { error: `Unknown option: ${a}` };
+    if (!/^[0-9]+$/.test(a) || Number(a) < 1 || !Number.isSafeInteger(Number(a))) {
+      return { error: `Days must be a positive integer, got: ${a}` };
+    }
+    if (daysSeen) return { error: `Only one day count is accepted, got: ${a}` };
+    daysSeen = true;
+    days = Number(a);
+  }
+  return { days, force };
+}
+
+const parsedArgs = parseArgs(process.argv.slice(2));
+// Help and error exits happen in main(), before any fetch or saveState; these are placeholders then.
+const DAYS = 'days' in parsedArgs ? parsedArgs.days : 30;
+const FORCE = 'force' in parsedArgs ? parsedArgs.force : false;
+const LOG_DIR = lifeosPath('MEMORY', 'STATE', 'Upgrade');
 const LOG_FILE = join(LOG_DIR, 'run-history.jsonl');
 
-// Utilities
-function hash(content: string): string {
-  return createHash('md5').update(content).digest('hex');
+// Change detection for blog, changelog and docs sources (public issue #2841, @gjaworski86). The old md5 of the
+// first 3-5 KB of raw HTML reported an update on every run when that prefix held a build id, and never saw an edit
+// past the prefix. The hash now covers the readable text: for HTML the text of <main> (else <body>) with scripts,
+// styles, comments and tags removed; for anything else (raw Markdown) the whole body; whitespace collapsed. The
+// "v2:" prefix lets a hash stored by the old scheme be recognised and re-baselined once at LOW.
+export const HASH_PREFIX = 'v2:';
+
+function innerOf(html: string, tag: string): string | null {
+  const m = html.match(new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*)</${tag}>`, 'i'));
+  return m ? m[1] : null;
+}
+
+export function pageText(body: string): string {
+  if (!/<(?:!doctype\s+html|html|head|body)\b/i.test(body)) return body.replace(/\s+/g, ' ').trim();
+  const region = innerOf(body, 'main') ?? innerOf(body, 'body') ?? body;
+  return region
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<(script|style|noscript|template)\b[\s\S]*?<\/\1\s*>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function checkChange(body: string, lastHash: string | undefined): { hash: string; changed: boolean; rebaselined: boolean } {
+  const hash = HASH_PREFIX + createHash('sha256').update(pageText(body)).digest('hex');
+  return { hash, changed: hash !== lastHash, rebaselined: !!lastHash && !lastHash.startsWith(HASH_PREFIX) };
+}
+
+/** The one-time LOW entry that records a new-scheme hash over an old one without claiming new content (#2841). */
+function rebaselineUpdate(source: Source, category: string, type: Update['type'], hash: string): Update {
+  return {
+    source: source.name, category, type,
+    title: `${source.name}: change detection re-baselined`,
+    url: source.url!, date: new Date().toISOString().split('T')[0], hash, priority: 'LOW', rebaseline: true,
+    summary: 'Change detection now hashes the page text; this run only records the new baseline.',
+  };
+}
+
+const CONFIG_ROOT = getClaudeDir();
+const USER_SOURCES_FILE = lifeosPath('USER', 'CUSTOMIZATIONS', 'SKILLS', 'Upgrade', 'user-sources.json');
+
+/**
+ * Appends the install's own GitHub repos (`github_repos` in USER user-sources.json) to the shipped list.
+ * `userText` null means the file is absent: no user repos, which is the generic default. A file that
+ * exists but does not parse, whose top level is not a JSON object, or whose `github_repos` is not an
+ * array of objects naming a repo, throws
+ * with the file and key named, so a typo never silently drops a watched repo.
+ */
+export function mergeUserRepos(base: Sources, userText: string | null, userPath: string): Sources {
+  if (userText === null) return base;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(userText);
+  } catch (error) {
+    throw new Error(`${userPath}: not valid JSON (${(error as Error).message})`);
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`${userPath}: top level must be a JSON object (got ${parsed === null ? 'null' : Array.isArray(parsed) ? 'an array' : typeof parsed})`);
+  }
+  const repos = (parsed as { github_repos?: unknown }).github_repos;
+  if (repos === undefined) return base;
+  if (!Array.isArray(repos) || !repos.every((r) => r && typeof r === 'object' && typeof (r as Source).repo === 'string')) {
+    throw new Error(`${userPath}: key "github_repos" must be an array of objects with a "repo" string`);
+  }
+  return { ...base, github_repos: [...base.github_repos, ...(repos as Source[])] };
 }
 
 function loadSources(): Sources {
+  let base: Sources;
   try {
-    return JSON.parse(readFileSync(SOURCES_FILE, 'utf-8'));
+    base = JSON.parse(readFileSync(SOURCES_FILE, 'utf-8'));
   } catch (error) {
     console.error('❌ Failed to load sources.json:', error);
+    process.exit(1);
+  }
+  try {
+    const userText = existsSync(USER_SOURCES_FILE) ? readFileSync(USER_SOURCES_FILE, 'utf-8') : null;
+    return mergeUserRepos(base, userText, USER_SOURCES_FILE);
+  } catch (error) {
+    console.error('❌ Failed to load user GitHub repos:', (error as Error).message);
     process.exit(1);
   }
 }
@@ -182,23 +310,29 @@ function getLastRunInfo(): { days_ago: number, last_timestamp: string } | null {
 }
 
 // Fetching functions
-async function fetchBlog(source: Source, state: State): Promise<Update[]> {
+const warnFetchFailure = (message: string, error: unknown): void => {
+  console.warn(`⚠️ ${message}: ${error instanceof Error ? error.message : String(error)}`);
+};
+type FetchFailure = typeof warnFetchFailure;
+
+async function fetchChecked(url: string, headers?: HeadersInit): Promise<Response> {
+  const response = await fetch(url, { headers, signal: AbortSignal.timeout(20_000) });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response;
+}
+
+async function fetchBlog(source: Source, state: State, onFailure: FetchFailure): Promise<Update[]> {
   try {
-    const response = await fetch(source.url!);
-    if (!response.ok) {
-      console.warn(`⚠️ Failed to fetch ${source.name}: ${response.status}`);
-      return [];
-    }
+    const response = await fetchChecked(source.url!);
 
     const html = await response.text();
-    const contentHash = hash(html.substring(0, 5000)); // Hash first 5KB
-
     const stateKey = `blog_${source.name.toLowerCase().replace(/\s+/g, '_')}`;
-    const lastHash = state.sources[stateKey]?.last_hash;
+    const { hash: contentHash, changed, rebaselined } = checkChange(html, state.sources[stateKey]?.last_hash);
 
-    if (!FORCE && lastHash === contentHash) {
+    if (!FORCE && !changed) {
       return []; // No changes
     }
+    if (!FORCE && rebaselined) return [rebaselineUpdate(source, 'blog', 'blog', contentHash)];
 
     // Extract title from HTML (basic parsing)
     const titleMatch = html.match(/<h1[^>]*>(.*?)<\/h1>/i) || html.match(/<title>(.*?)<\/title>/i);
@@ -217,12 +351,44 @@ async function fetchBlog(source: Source, state: State): Promise<Update[]> {
     }];
 
   } catch (error) {
-    console.warn(`⚠️ Error fetching blog ${source.name}:`, error);
+    onFailure(`Error fetching blog ${source.name}`, error);
     return [];
   }
 }
 
-async function fetchGitHubRepo(source: Source, state: State): Promise<Update[]> {
+const PER_PAGE = 100; // GitHub's maximum
+const MAX_PAGES = 5;
+
+/**
+ * Collect items page by page until `stop` matches one (that item is included),
+ * a page comes back short or empty, or the page cap is hit. A single page of 100
+ * dropped everything older when more than 100 new items landed between checks.
+ * From a community issue on the public LifeOS repo; the reference is in the
+ * USER extension's History.md.
+ */
+export async function pageUntil<T>(
+  fetchPage: (page: number) => Promise<T[] | null>,
+  stop: (item: T) => boolean,
+  maxPages = MAX_PAGES,
+  pageSize = PER_PAGE,
+): Promise<T[]> {
+  const out: T[] = [];
+  for (let page = 1; page <= maxPages; page++) {
+    const items = await fetchPage(page);
+    // A failed page mid-walk returns nothing, so the caller's last-seen marker does not
+    // advance past the gap and the next run retries it.
+    if (items === null) return [];
+    if (items.length === 0) break;
+    for (const item of items) {
+      out.push(item);
+      if (stop(item)) return out;
+    }
+    if (items.length < pageSize) break;
+  }
+  return out;
+}
+
+export async function fetchGitHubRepo(source: Source, state: State, onFailure: FetchFailure = warnFetchFailure): Promise<Update[]> {
   const updates: Update[] = [];
   const token = process.env.GITHUB_TOKEN || '';
   const headers: Record<string, string> = {
@@ -230,107 +396,116 @@ async function fetchGitHubRepo(source: Source, state: State): Promise<Update[]> 
     'User-Agent': 'LifeOS-Anthropic-Monitor'
   };
   if (token) headers['Authorization'] = `token ${token}`;
+  const fetchPage = async (url: string, kind: 'commits' | 'releases', page: number): Promise<any[] | null> => {
+    try {
+      const response = await fetchChecked(url, headers);
+      return await response.json() as any[];
+    } catch (error) {
+      onFailure(`Error fetching GitHub ${kind} for ${source.name} (page ${page})`, error);
+      return null;
+    }
+  };
 
   try {
     // Check commits
     if (source.check_commits) {
       const since = new Date(Date.now() - DAYS * 24 * 60 * 60 * 1000).toISOString();
-      const url = `https://api.github.com/repos/${source.owner}/${source.repo}/commits?since=${since}&per_page=10`;
-
-      const response = await fetch(url, { headers });
-      if (response.ok) {
-        const commits = await response.json() as any[];
-
-        const stateKey = `github_${source.repo}_commits`;
-        const lastSha = state.sources[stateKey]?.last_sha;
-
-        for (const commit of commits) {
-          if (FORCE || commit.sha !== lastSha) {
-            updates.push({
-              source: source.name,
-              category: 'github',
-              type: 'commit',
-              title: commit.commit.message.split('\n')[0],
-              url: commit.html_url,
-              date: commit.commit.author.date.split('T')[0],
-              sha: commit.sha,
-              priority: source.priority,
-              summary: `Commit by ${commit.commit.author.name}`
-            });
-          }
-          if (commit.sha === lastSha) break;
+      // Pages of 100 (GitHub's max) until the last-seen SHA; `since` bounds the
+      // window and MAX_PAGES caps a runaway. A fixed 10/5 dropped anything older.
+      // From a community issue on the public LifeOS repo (USER History.md).
+      const { key: stateKey, legacy } = repoStateKey(source, 'commits');
+      const lastSha = (state.sources[stateKey] ?? state.sources[legacy])?.last_sha;
+      const commits = await pageUntil<any>(page => {
+        const url = `https://api.github.com/repos/${repoSlug(source).slug}/commits?since=${since}&per_page=${PER_PAGE}&page=${page}`;
+        return fetchPage(url, 'commits', page);
+      }, commit => commit.sha === lastSha, FORCE ? 1 : MAX_PAGES);
+      for (const commit of commits) {
+        if (FORCE || commit.sha !== lastSha) {
+          updates.push({
+            source: source.name,
+            category: 'github',
+            type: 'commit',
+            title: commit.commit.message.split('\n')[0],
+            url: commit.html_url,
+            date: commit.commit.author.date.split('T')[0],
+            sha: commit.sha,
+            priority: source.priority,
+            summary: `Commit by ${commit.commit.author.name}`
+          });
         }
-        if (commits.length > 0) {
-          state.sources[stateKey] = {
-            last_sha: commits[0].sha,
-            last_title: commits[0].commit.message.split('\n')[0],
-            last_checked: new Date().toISOString()
-          };
-        }
+        if (commit.sha === lastSha) break;
+      }
+      if (commits.length > 0) {
+        state.sources[stateKey] = {
+          last_sha: commits[0].sha,
+          last_title: commits[0].commit.message.split('\n')[0],
+          last_checked: new Date().toISOString()
+        };
       }
     }
 
     // Check releases
     if (source.check_releases) {
-      const url = `https://api.github.com/repos/${source.owner}/${source.repo}/releases?per_page=5`;
-
-      const response = await fetch(url, { headers });
-      if (response.ok) {
-        const releases = await response.json() as any[];
-
-        const stateKey = `github_${source.repo}_releases`;
-        const lastVersion = state.sources[stateKey]?.last_version;
-
-        for (const release of releases) {
-          if (FORCE || release.tag_name !== lastVersion) {
-            updates.push({
-              source: source.name,
-              category: 'github',
-              type: 'release',
-              title: `${release.tag_name}: ${release.name || 'New Release'}`,
-              url: release.html_url,
-              date: release.published_at.split('T')[0],
-              version: release.tag_name,
-              priority: source.priority,
-              summary: release.body ? release.body.substring(0, 200) + '...' : 'See release notes'
-            });
-          }
-          if (release.tag_name === lastVersion) break;
+      // Pages of 100 (GitHub's max) until the last-seen tag; a first run stops
+      // at the DAYS window. MAX_PAGES caps a runaway. A fixed 10/5 dropped
+      // anything older.
+      // From a community issue on the public LifeOS repo (USER History.md).
+      const { key: stateKey, legacy } = repoStateKey(source, 'releases');
+      const lastVersion = (state.sources[stateKey] ?? state.sources[legacy])?.last_version;
+      // The releases API takes no `since`, so a first run (no last_version)
+      // stops at the DAYS window instead of reporting every release.
+      const windowStart = Date.now() - DAYS * 24 * 60 * 60 * 1000;
+      const releases = await pageUntil<any>(page => {
+        const url = `https://api.github.com/repos/${repoSlug(source).slug}/releases?per_page=${PER_PAGE}&page=${page}`;
+        return fetchPage(url, 'releases', page);
+      }, release => release.tag_name === lastVersion ||
+        (!FORCE && !lastVersion && Date.parse(release.published_at) < windowStart),
+      FORCE ? 1 : MAX_PAGES);
+      for (const release of releases) {
+        if (!FORCE && !lastVersion && Date.parse(release.published_at) < windowStart) break;
+        if (FORCE || release.tag_name !== lastVersion) {
+          updates.push({
+            source: source.name,
+            category: 'github',
+            type: 'release',
+            title: `${release.tag_name}: ${release.name || 'New Release'}`,
+            url: release.html_url,
+            date: release.published_at.split('T')[0],
+            version: release.tag_name,
+            priority: source.priority,
+            summary: release.body ? release.body.substring(0, 200) + '...' : 'See release notes'
+          });
         }
-        if (releases.length > 0) {
-          state.sources[stateKey] = {
-            last_version: releases[0].tag_name,
-            last_title: `${releases[0].tag_name}: ${releases[0].name || 'New Release'}`,
-            last_checked: new Date().toISOString()
-          };
-        }
+        if (release.tag_name === lastVersion) break;
+      }
+      if (releases.length > 0) {
+        state.sources[stateKey] = {
+          last_version: releases[0].tag_name,
+          last_title: `${releases[0].tag_name}: ${releases[0].name || 'New Release'}`,
+          last_checked: new Date().toISOString()
+        };
       }
     }
 
   } catch (error) {
-    console.warn(`⚠️ Error fetching GitHub repo ${source.name}:`, error);
+    onFailure(`Error fetching GitHub repo ${source.name}`, error);
   }
 
   return updates;
 }
 
-async function fetchChangelog(source: Source, state: State): Promise<Update[]> {
+async function fetchChangelog(source: Source, state: State, onFailure: FetchFailure): Promise<Update[]> {
   try {
-    const response = await fetch(source.url!);
-    if (!response.ok) {
-      console.warn(`⚠️ Failed to fetch ${source.name}: ${response.status}`);
-      return [];
-    }
+    const response = await fetchChecked(source.url!);
 
     const content = await response.text();
-    const contentHash = hash(content.substring(0, 3000)); // Hash first 3KB
-
     const stateKey = `changelog_${source.name.toLowerCase().replace(/\s+/g, '_')}`;
-    const lastHash = state.sources[stateKey]?.last_hash;
+    const { hash: contentHash, changed, rebaselined } = checkChange(content, state.sources[stateKey]?.last_hash);
 
-    if (!FORCE && lastHash === contentHash) {
+    if (!FORCE && !changed) {
       return []; // No changes
     }
+    if (!FORCE && rebaselined) return [rebaselineUpdate(source, 'changelog', 'changelog', contentHash)];
 
     // Extract first version/section
     const versionMatch = content.match(/##?\s*(v?[\d.]+|[\w\s]+)\s*\n/i);
@@ -349,28 +524,23 @@ async function fetchChangelog(source: Source, state: State): Promise<Update[]> {
     }];
 
   } catch (error) {
-    console.warn(`⚠️ Error fetching changelog ${source.name}:`, error);
+    onFailure(`Error fetching changelog ${source.name}`, error);
     return [];
   }
 }
 
-async function fetchDocs(source: Source, state: State): Promise<Update[]> {
+async function fetchDocs(source: Source, state: State, onFailure: FetchFailure): Promise<Update[]> {
   try {
-    const response = await fetch(source.url!);
-    if (!response.ok) {
-      console.warn(`⚠️ Failed to fetch ${source.name}: ${response.status}`);
-      return [];
-    }
+    const response = await fetchChecked(source.url!);
 
     const html = await response.text();
-    const contentHash = hash(html.substring(0, 3000)); // Hash first 3KB
-
     const stateKey = `docs_${source.name.toLowerCase().replace(/\s+/g, '_')}`;
-    const lastHash = state.sources[stateKey]?.last_hash;
+    const { hash: contentHash, changed, rebaselined } = checkChange(html, state.sources[stateKey]?.last_hash);
 
-    if (!FORCE && lastHash === contentHash) {
+    if (!FORCE && !changed) {
       return []; // No changes
     }
+    if (!FORCE && rebaselined) return [rebaselineUpdate(source, 'documentation', 'docs', contentHash)];
 
     return [{
       source: source.name,
@@ -385,7 +555,7 @@ async function fetchDocs(source: Source, state: State): Promise<Update[]> {
     }];
 
   } catch (error) {
-    console.warn(`⚠️ Error fetching docs ${source.name}:`, error);
+    onFailure(`Error fetching docs ${source.name}`, error);
     return [];
   }
 }
@@ -399,7 +569,7 @@ function decodeXml(s: string): string {
     .replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
 }
 
-function parseFeed(xml: string, max = 10): { title: string; link: string; date: string }[] {
+export function parseFeed(xml: string, max = 10): { title: string; link: string; date: string }[] {
   const items: { title: string; link: string; date: string }[] = [];
   const isAtom = /<entry[\s>]/.test(xml) && !/<item[\s>]/.test(xml);
   const blocks = isAtom
@@ -423,14 +593,11 @@ function parseFeed(xml: string, max = 10): { title: string; link: string; date: 
   return items;
 }
 
-async function fetchFeed(source: Source, state: State): Promise<Update[]> {
+export async function fetchFeed(source: Source, state: State, onFailure: FetchFailure = warnFetchFailure): Promise<Update[]> {
   try {
-    const response = await fetch(source.url!, { headers: { 'User-Agent': 'LifeOS-Upgrade-Monitor' } });
-    if (!response.ok) {
-      console.warn(`⚠️ Failed to fetch feed ${source.name}: ${response.status}`);
-      return [];
-    }
-    const items = parseFeed(await response.text(), 10);
+    const response = await fetchChecked(source.url!, { 'User-Agent': 'LifeOS-Upgrade-Monitor' });
+    // The cap is the source's: a feed that posts more than 10 items between runs would otherwise drop the oldest unseen ones.
+    const items = parseFeed(await response.text(), source.max_links ?? 10);
     if (items.length === 0) return [];
 
     const stateKey = `feed_${source.name.toLowerCase().replace(/\s+/g, '_')}`;
@@ -461,32 +628,39 @@ async function fetchFeed(source: Source, state: State): Promise<Update[]> {
     };
     return updates;
   } catch (error) {
-    console.warn(`⚠️ Error fetching feed ${source.name}:`, error);
+    onFailure(`Error fetching feed ${source.name}`, error);
     return [];
   }
 }
 
-async function fetchIndex(source: Source, state: State): Promise<Update[]> {
+/**
+ * The links on an index page that match `linkPattern`, canonical url -> link text, at most `max`.
+ * Reads HTML anchors and markdown links, so an llms.txt docs index works the same as a blog index page.
+ */
+export function extractIndexLinks(body: string, linkPattern: string, baseUrl: string, max = 25): Map<string, string> {
+  const pattern = new RegExp(linkPattern, 'i');
+  const self = baseUrl.replace(/\/$/, '');
+  const found = new Map<string, string>();
+  const hits: Array<[string, string]> = [];
+  for (const m of body.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)) hits.push([m[1], m[2]]);
+  for (const m of body.matchAll(/\[([^\]\n]*)\]\((https?:\/\/[^)\s]+)\)/g)) hits.push([m[2], m[1]]);
+  for (const [raw, text] of hits) {
+    let href = raw;
+    if (href.startsWith('/')) { try { href = new URL(href, baseUrl).toString(); } catch { continue; } }
+    href = href.split('#')[0].split('?')[0].replace(/\/$/, '');
+    if (!pattern.test(href) || href === self) continue;
+    if (!found.has(href)) found.set(href, text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+    if (found.size >= max) break;
+  }
+  return found;
+}
+
+async function fetchIndex(source: Source, state: State, onFailure: FetchFailure): Promise<Update[]> {
   try {
-    const response = await fetch(source.url!, { headers: { 'User-Agent': 'LifeOS-Upgrade-Monitor' } });
-    if (!response.ok) {
-      console.warn(`⚠️ Failed to fetch index ${source.name}: ${response.status}`);
-      return [];
-    }
+    const response = await fetchChecked(source.url!, { 'User-Agent': 'LifeOS-Upgrade-Monitor' });
     const html = await response.text();
-    const pattern = new RegExp(source.link_pattern || '$^', 'i');
-    const found = new Map<string, string>(); // canonical url -> anchor text
-    const re = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(html)) !== null) {
-      let href = m[1];
-      if (href.startsWith('/')) { try { href = new URL(href, source.url!).toString(); } catch { continue; } }
-      href = href.split('#')[0].split('?')[0].replace(/\/$/, '');
-      if (!pattern.test(href)) continue;
-      if (href === source.url!.replace(/\/$/, '')) continue; // skip the index page itself
-      if (!found.has(href)) found.set(href, m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
-      if (found.size >= 25) break;
-    }
+    const maxLinks = source.max_links ?? 25;
+    const found = extractIndexLinks(html, source.link_pattern || '$^', source.url!, maxLinks);
     if (found.size === 0) return [];
 
     const stateKey = `index_${source.name.toLowerCase().replace(/\s+/g, '_')}`;
@@ -510,12 +684,27 @@ async function fetchIndex(source: Source, state: State): Promise<Update[]> {
     }
 
     // Self-persist the full seen-set (every link found this run + prior), capped
-    const newSeen = [...new Set([...found.keys(), ...seen])].slice(0, 80);
+    const newSeen = [...new Set([...found.keys(), ...seen])].slice(0, Math.max(80, maxLinks * 2));
     state.sources[stateKey] = { seen_links: newSeen, last_checked: new Date().toISOString() };
     return updates;
   } catch (error) {
-    console.warn(`⚠️ Error fetching index ${source.name}:`, error);
+    onFailure(`Error fetching index ${source.name}`, error);
     return [];
+  }
+}
+
+/**
+ * The install's MCP servers, read from `<configRoot>/.mcp.json` (`mcpServers` keys) so the report names
+ * this install's stack, never an assumed one. Absent or unreadable config yields a generic phrase.
+ */
+function mcpRoster(): string {
+  try {
+    const file = join(CONFIG_ROOT, '.mcp.json');
+    if (!existsSync(file)) return 'its configured MCP servers';
+    const names = Object.keys(JSON.parse(readFileSync(file, 'utf-8'))?.mcpServers ?? {});
+    return names.length ? `MCP servers (${names.join(', ')})` : 'its configured MCP servers';
+  } catch {
+    return 'its configured MCP servers';
   }
 }
 
@@ -534,14 +723,14 @@ function generateRecommendation(update: Update): string {
   // MCP - Core infrastructure
   if (titleLower.includes('mcp') || source.toLowerCase().includes('mcp')) {
     return `**LifeOS Impact:** HIGH - MCP infrastructure enhancement\n` +
-      `**Why:** LifeOS uses MCP servers for brightdata, Ref docs, content access, and Stripe. Changes to MCP spec/docs affect our integrations.\n` +
+      `**Why:** LifeOS uses ${mcpRoster()}. Changes to MCP spec/docs affect those integrations.\n` +
       `**Action:** Assess compatibility with existing MCP servers in .mcp.json. Look for new MCP capabilities to expand LifeOS's tooling.`;
   }
 
   // Commands/Slash Commands
   if (titleLower.includes('command') || titleLower.includes('slash command')) {
     return `**LifeOS Impact:** HIGH - Command system update\n` +
-      `**Why:** LifeOS uses slash commands extensively (~/.claude/Commands/). Changes affect our command architecture and user workflows.\n` +
+      `**Why:** LifeOS uses slash commands extensively (~/.claude/commands/). Changes affect our command architecture and user workflows.\n` +
       `**Action:** Review for new command patterns or capabilities. Update LifeOS's command templates if conventions change.`;
   }
 
@@ -615,6 +804,7 @@ function generateRecommendation(update: Update): string {
 }
 
 function assessRelevance(update: Update): 'HIGH' | 'MEDIUM' | 'LOW' {
+  if (update.rebaseline) return 'LOW'; // #2841: a re-baseline is bookkeeping, never news
   const titleLower = update.title.toLowerCase();
 
   // HIGH relevance keywords
@@ -726,7 +916,7 @@ function generateNarrative(updates: Update[]): string {
     const highMcp = mcpUpdates.filter(u => u.priority === 'HIGH').length;
     if (highMcp > 0) {
       narrative += `**🔧 IMPORTANT: MCP Infrastructure Changes**\n`;
-      narrative += `**${highMcp} HIGH-priority MCP updates** detected. Since LifeOS uses MCP servers for brightdata, Ref, content, and Stripe, `;
+      narrative += `**${highMcp} HIGH-priority MCP updates** detected. Since LifeOS uses ${mcpRoster()}, `;
       narrative += `protocol changes could affect our integrations. `;
 
       const mcpRelease = mcpUpdates.find(u => u.type === 'release');
@@ -826,6 +1016,14 @@ function countSkills(): number {
 
 // Main execution
 async function main() {
+  if ('help' in parsedArgs) {
+    console.log(USAGE);
+    process.exit(0);
+  }
+  if ('error' in parsedArgs) {
+    console.error(`❌ ${parsedArgs.error}\n\n${USAGE}`);
+    process.exit(2);
+  }
   console.log('🔍 Checking Anthropic sources for updates...\n');
   console.log(`📅 Date: ${new Date().toISOString().split('T')[0]}`);
   console.log(`⏰ Looking back: ${DAYS} days`);
@@ -842,6 +1040,7 @@ async function main() {
 
   // Load configuration and state
   const sources = loadSources();
+  if (sources.github_repos.some((repo) => repo.check_commits || repo.check_releases)) loadSecrets(['GITHUB_TOKEN']);
   const state = loadState();
 
   console.log(`📊 Last state update: ${state.last_check_timestamp.split('T')[0]}\n`);
@@ -849,35 +1048,40 @@ async function main() {
 
   // Fetch all sources in parallel
   const fetchPromises: Promise<Update[]>[] = [];
+  let fetchFailed = false;
+  const onFailure: FetchFailure = (message, error) => {
+    fetchFailed = true;
+    warnFetchFailure(message, error);
+  };
 
   // Blogs
   for (const blog of sources.blogs) {
-    fetchPromises.push(fetchBlog(blog, state));
+    fetchPromises.push(fetchBlog(blog, state, onFailure));
   }
 
   // GitHub repos
   for (const repo of sources.github_repos) {
-    fetchPromises.push(fetchGitHubRepo(repo, state));
+    fetchPromises.push(fetchGitHubRepo(repo, state, onFailure));
   }
 
   // Changelogs
   for (const changelog of sources.changelogs) {
-    fetchPromises.push(fetchChangelog(changelog, state));
+    fetchPromises.push(fetchChangelog(changelog, state, onFailure));
   }
 
   // Documentation
   for (const docs of sources.documentation) {
-    fetchPromises.push(fetchDocs(docs, state));
+    fetchPromises.push(fetchDocs(docs, state, onFailure));
   }
 
   // Feeds (RSS/Atom — structured per-post)
   for (const feed of sources.feeds ?? []) {
-    fetchPromises.push(fetchFeed(feed, state));
+    fetchPromises.push(fetchFeed(feed, state, onFailure));
   }
 
   // Indexes (feedless HTML — link-diff)
   for (const index of sources.indexes ?? []) {
-    fetchPromises.push(fetchIndex(index, state));
+    fetchPromises.push(fetchIndex(index, state, onFailure));
   }
 
   // Wait for all fetches
@@ -887,6 +1091,12 @@ async function main() {
   console.log(`✅ Fetch complete. Found ${allUpdates.length} updates.\n`);
 
   if (allUpdates.length === 0) {
+    if (fetchFailed) {
+      console.log('⚠️ No updates reported. Some sources could not be checked.');
+      return;
+    }
+    saveState({ ...state, last_check_timestamp: new Date().toISOString() });
+    logRun(0, 0, 0, 0);
     console.log('✨ No new updates found. Everything is up to date!\n');
     console.log('📊 STATUS: All monitored sources checked, no changes detected');
     console.log('➡️ NEXT: Check again later or use --force to see all current content');
@@ -971,7 +1181,7 @@ async function main() {
   console.log('_(Manual check recommended - automated scraping not performed)_\n');
 
   console.log('═'.repeat(80));
-  console.log('\n📊 STATUS: Report generated successfully');
+  console.log(fetchFailed ? '\n📊 STATUS: Report generated with source errors' : '\n📊 STATUS: Report generated successfully');
   console.log('➡️ NEXT: Review HIGH priority items and implement relevant recommendations');
   console.log('🎯 COMPLETED: Completed comprehensive Anthropic changes monitoring\n');
 
@@ -1015,7 +1225,10 @@ async function main() {
   logRun(allUpdates.length, highPriority.length, mediumPriority.length, lowPriority.length);
 }
 
-main().catch(error => {
-  console.error('❌ Fatal error:', error);
-  process.exit(1);
-});
+// Behind import.meta.main so pageUntil/fetchGitHubRepo can be imported for tests.
+if (import.meta.main) {
+  main().catch(error => {
+    console.error('❌ Fatal error:', error);
+    process.exit(1);
+  });
+}

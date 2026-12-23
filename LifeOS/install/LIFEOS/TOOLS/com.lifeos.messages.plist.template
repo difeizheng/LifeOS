@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  com.lifeos.messages.plist.template - Source template. Install via:
+    bun ~/.claude/LIFEOS/TOOLS/InstallMessagesSync.ts
+  Schedule-less executor: the `messages` workflow owns the five-minute cadence
+  and starts it with `launchctl kickstart` (macOS checks Full Disk Access
+  against the process launchd starts). A StartInterval here would make a
+  second scheduler, which /ic blocks. The compiled Messages reader copies new inbound iMessages
+  from ~/Library/Messages/chat.db (read-only) into a private 0600 inbox the
+  10-minute heartbeat reads. The program is the compiled binary, never bun,
+  so Full Disk Access is granted to this one reader alone. Headless; one
+  counts-only row per run in MEMORY/OBSERVABILITY/messages-reader.jsonl.
+  Template stays clean of principal-specific paths.
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.lifeos.messages</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>{{BIN}}</string>
+  </array>
+  <key>StandardOutPath</key>
+  <string>{{CLAUDE_DIR}}/LIFEOS/MEMORY/OBSERVABILITY/messages-reader-launchd.log</string>
+  <key>StandardErrorPath</key>
+  <string>{{CLAUDE_DIR}}/LIFEOS/MEMORY/OBSERVABILITY/messages-reader-launchd.log</string>
+  <key>WorkingDirectory</key>
+  <string>{{CLAUDE_DIR}}</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key>
+    <string>{{HOME}}</string>
+    <key>LIFEOS_ROOT</key>
+    <string>{{CLAUDE_DIR}}</string>
+    <key>LIFEOS_NOTIFICATION_CHANNEL</key>
+    <string>headless</string>
+  </dict>
+</dict>
+</plist>

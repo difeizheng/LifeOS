@@ -1,0 +1,19 @@
+{
+  "note": "config-root-literal baseline (IntegrityCheck.ts, lib/ConfigRootLiteral.ts). Per-file ceilings for public paths outside LIFEOS/TOOLS + hooks, plus one aggregate (privateSkills) for every private path: skills/_* and anything in a containment zone. Ceilings may only go down: lower a number when you fix a site, never raise one. LIFEOS/TOOLS + hooks are zero-tolerance and never appear here.",
+  "privateSkills": 0,
+  "files": {
+    "LIFEOS/PULSE/Tools/ReleaseAudit.ts": 1,
+    "skills/LifeOS/Tools/DeployComponents.ts": 1,
+    "skills/LifeOS/Tools/DeployCore.ts": 1,
+    "skills/LifeOS/Tools/InstallEngine.ts": 3,
+    "skills/LifeOS/Tools/InstallHooks.ts": 1,
+    "skills/LifeOS/Tools/InstallSettings.ts": 1,
+    "skills/LifeOS/Tools/LinkUser.ts": 1,
+    "skills/LifeOS/Tools/OverlaySystem.ts": 1,
+    "skills/LifeOS/Tools/Report.ts": 1,
+    "skills/LifeOS/Tools/ScaffoldUser.ts": 1,
+    "skills/LifeOS/Tools/SeedPulse.ts": 1,
+    "skills/LifeOS/Tools/Uninstall.ts": 1,
+    "skills/Telos/DashboardTemplate/lib/telos-data.ts": 1
+  }
+}

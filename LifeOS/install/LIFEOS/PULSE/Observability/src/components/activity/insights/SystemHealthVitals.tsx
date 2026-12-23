@@ -1,135 +1,96 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
-import { localOnlyApiCall } from "@/lib/local-api";
-import { Volume2, Terminal, FileText, Zap } from "lucide-react";
+import { useMemo } from "react";
+import { useApi } from "@/lib/api";
+import { sampleOf, type SampleTag } from "@/lib/samples";
+import SampleMark from "@/components/SampleMark";
+import { Volume2, Terminal } from "lucide-react";
 
 // ─── System Health Vitals (Widget 18) ───
-// Persistent bar at top of Activity page, visible across all tabs.
-// Polls voice, hooks, docs, and session health every 30s.
+// Two quiet marks on the /agents title line (Pulse ISA F49): voice delivery and hook failures, polled every 30s.
+// The Documentation mark (hard-coded "Fresh") and the Active count (the verdict's own number) were dropped there.
+// A log no session has ever written is drawn from its shipped sample (Pulse ISA F67), under a Sample mark per source.
 
-interface HealthData {
-  voiceHealth: { rate: number; status: "healthy" | "degraded" | "failing" };
+type Status = "healthy" | "degraded" | "failing" | "unknown";
+export interface HealthData {
+  /** Null when no voice event has been recorded or the read failed: the mark then reads "—", never a made-up 100%. */
+  voiceHealth: { rate: number | null; status: Status };
   hookReliability: {
-    failsPerHour: number;
-    status: "healthy" | "degraded" | "failing";
-  };
-  docFreshness: {
-    status: "healthy" | "degraded" | "failing";
-    label: string;
-  };
-  activeSessions: {
-    count: number;
-    status: "healthy" | "degraded" | "failing";
+    failsPerHour: number | null;
+    status: Status;
   };
 }
 
 const STATUS_COLORS: Record<string, string> = {
-  healthy: "text-emerald-400",
-  degraded: "text-amber-400",
-  failing: "text-rose-400",
+  healthy: "text-halo",
+  degraded: "text-warn",
+  failing: "text-flare",
+  unknown: "text-pewter",
 };
 
 const STATUS_DOTS: Record<string, string> = {
-  healthy: "bg-emerald-400",
-  degraded: "bg-amber-400",
-  failing: "bg-rose-400",
+  healthy: "bg-ok",
+  degraded: "bg-warn",
+  failing: "bg-flare",
+  unknown: "bg-slate",
 };
 
 export default function SystemHealthVitals() {
-  const [health, setHealth] = useState<HealthData | null>(null);
+  // Each read is shared through the query cache. A failed read, or one with no events yet, reads "—" below.
+  const voiceQ = useApi<{ summary?: { successRate?: number }; sample?: SampleTag }>("/api/observability/voice-events", { refetchInterval: 30000, retry: false });
+  const failuresQ = useApi<{ summary?: { recent24h?: number }; sample?: SampleTag }>("/api/observability/tool-failures", { refetchInterval: 30000, retry: false });
 
-  const fetchHealth = useCallback(async () => {
-    try {
-      // Fetch voice events
-      const voice = await localOnlyApiCall<{
-        summary?: { successRate?: number };
-      }>("/api/observability/voice-events").catch(() => null);
-      const voiceRate = voice?.summary?.successRate ?? 100;
+  const pending = voiceQ.isPending || failuresQ.isPending;
+  const voice = voiceQ.isError ? null : voiceQ.data;
+  const failures = failuresQ.isError ? null : failuresQ.data;
 
-      // Fetch tool failures
-      const failures = await localOnlyApiCall<{
-        summary?: { recent24h?: number };
-      }>("/api/observability/tool-failures").catch(() => null);
-      const recentFailures = failures?.summary?.recent24h ?? 0;
-      const failsPerHour = recentFailures / 24;
-
-      // Fetch algorithm state for active session count
-      const algo = await localOnlyApiCall<{
-        algorithms?: Array<{ active?: boolean }>;
-      }>("/api/algorithm").catch(() => null);
-      const activeCount =
-        algo?.algorithms?.filter((a) => a.active)?.length ?? 0;
-
-      setHealth({
-        voiceHealth: {
-          rate: voiceRate,
-          status:
-            voiceRate >= 90
-              ? "healthy"
-              : voiceRate >= 70
-                ? "degraded"
-                : "failing",
-        },
-        hookReliability: {
-          failsPerHour: Math.round(failsPerHour * 10) / 10,
-          status:
-            failsPerHour <= 1
-              ? "healthy"
-              : failsPerHour <= 5
-                ? "degraded"
-                : "failing",
-        },
-        docFreshness: {
-          status: "healthy",
-          label: "Fresh",
-        },
-        activeSessions: {
-          count: activeCount,
-          status: activeCount > 0 ? "healthy" : "degraded",
-        },
-      });
-    } catch {
-      // Silently fail — vitals bar simply stays hidden until data arrives
-    }
-  }, []);
-
-  useEffect(() => {
-    fetchHealth();
-    const interval = setInterval(fetchHealth, 30000);
-    return () => clearInterval(interval);
-  }, [fetchHealth]);
+  const health = useMemo<HealthData | null>(() => {
+    // The bar stays hidden until the first round of reads has settled.
+    if (pending) return null;
+    return vitalsOf(voice, failures);
+  }, [pending, voice, failures]);
 
   if (!health) return null;
+  return <VitalsLine health={health} samples={[sampleOf(voice), sampleOf(failures)]} />;
+}
 
+/** The two marks, and one small Sample tag while either is drawn from its shipped sample; the page's action sits in the band. */
+export function VitalsLine({ health, samples }: { health: HealthData; samples: Array<SampleTag | null> }) {
+  const mark = samples.find((t): t is SampleTag => !!t) ?? null;
   return (
-    <div className="flex items-center gap-6 px-4 py-1.5 bg-[rgba(15,26,51,0.5)] border-b border-white/[0.04] shrink-0">
+    <div data-vitals className="flex flex-wrap items-center gap-x-4 gap-y-1 shrink-0 whitespace-nowrap">
       <VitalMetric
         icon={Volume2}
         label="Voice"
-        value={`${Math.round(health.voiceHealth.rate)}%`}
+        value={health.voiceHealth.rate === null ? "—" : `${Math.round(health.voiceHealth.rate)}%`}
         status={health.voiceHealth.status}
       />
       <VitalMetric
         icon={Terminal}
         label="Hooks"
-        value={`${health.hookReliability.failsPerHour}/hr`}
+        value={health.hookReliability.failsPerHour === null ? "—" : `${health.hookReliability.failsPerHour}/hr`}
         status={health.hookReliability.status}
       />
-      <VitalMetric
-        icon={FileText}
-        label="Documentation"
-        value={health.docFreshness.label}
-        status={health.docFreshness.status}
-      />
-      <VitalMetric
-        icon={Zap}
-        label="Active"
-        value={`${health.activeSessions.count}`}
-        status={health.activeSessions.status}
-      />
+      {mark && <SampleMark sample={mark} compact />}
     </div>
   );
+}
+
+/** The marks' values from the two answers: null for a read with no summary, which the mark draws as "—". */
+export function vitalsOf(voice: { summary?: { successRate?: number } } | null | undefined, failures: { summary?: { recent24h?: number } } | null | undefined): HealthData {
+  const voiceRate = typeof voice?.summary?.successRate === "number" ? voice.summary.successRate : null;
+  const recentFailures = typeof failures?.summary?.recent24h === "number" ? failures.summary.recent24h : null;
+  const failsPerHour = recentFailures === null ? null : recentFailures / 24;
+  return {
+    voiceHealth: {
+      rate: voiceRate,
+      status: voiceRate === null ? "unknown" : voiceRate >= 90 ? "healthy" : voiceRate >= 70 ? "degraded" : "failing",
+    },
+    hookReliability: {
+      failsPerHour: failsPerHour === null ? null : Math.round(failsPerHour * 10) / 10,
+      status: failsPerHour === null ? "unknown" : failsPerHour <= 1 ? "healthy" : failsPerHour <= 5 ? "degraded" : "failing",
+    },
+  };
 }
 
 function VitalMetric({
@@ -141,17 +102,17 @@ function VitalMetric({
   icon: React.ComponentType<{ className?: string }>;
   label: string;
   value: string;
-  status: "healthy" | "degraded" | "failing";
+  status: Status;
 }) {
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex items-center gap-1.5" title={`${label}: ${value}`}>
       <div
-        className={`w-2 h-2 rounded-full ${STATUS_DOTS[status]}`}
+        className={`w-[5px] h-[5px] rounded-full ${STATUS_DOTS[status]}`}
       />
-      <Icon className="w-4 h-4 text-ink-3" />
-      <span className="text-xs text-ink-3 uppercase">{label}</span>
+      <Icon className="w-3.5 h-3.5 text-pewter" />
+      <span className="text-[12.5px] font-semibold text-ash">{label}</span>
       <span
-        className={`text-sm font-mono font-medium ${STATUS_COLORS[status]}`}
+        className={`text-[13px] font-mono font-medium ${STATUS_COLORS[status]}`}
       >
         {value}
       </span>

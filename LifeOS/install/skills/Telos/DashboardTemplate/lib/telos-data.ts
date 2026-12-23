@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
+import { confinedPath } from './write-guard'
 
 export interface TelosFile {
   name: string
@@ -9,7 +10,17 @@ export interface TelosFile {
   type: 'markdown' | 'csv'
 }
 
-const TELOS_DIR = path.join(os.homedir(), '.claude/LIFEOS/USER/TELOS')
+// Config root honors CLAUDE_CONFIG_DIR (isolated installs); LIFEOS_USER_DIR relocates the user data tree.
+// This template also runs after being copied out of the install. Mirror Paths.claudeDirFor here.
+export function configRoot(env: Record<string, string | undefined> = process.env, home: string = os.homedir()): string {
+  const expand = (p: string) => p.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/, () => home)
+  const root = env.CLAUDE_PLUGIN_ROOT || env.CLAUDE_CONFIG_DIR
+  if (root) return expand(root)
+  return env.LIFEOS_SKILLS_DIR ? path.dirname(expand(env.LIFEOS_SKILLS_DIR)) : path.join(home, '.claude')
+}
+const CONFIG_ROOT = configRoot()
+// The one TELOS location: discovery, save and upload all use it.
+export const TELOS_DIR = path.join(process.env.LIFEOS_USER_DIR || path.join(CONFIG_ROOT, 'LIFEOS/USER'), 'TELOS')
 
 export function getAllTelosData(): TelosFile[] {
   const files: TelosFile[] = []
@@ -22,7 +33,7 @@ export function getAllTelosData(): TelosFile[] {
       for (const filename of dirFiles) {
         if (filename.endsWith('.md') && !filename.startsWith('.')) {
           try {
-            const filePath = path.join(TELOS_DIR, filename)
+            const filePath = fs.realpathSync(confinedPath(TELOS_DIR, filename))
             const stats = fs.statSync(filePath)
 
             if (stats.isFile()) {
@@ -41,14 +52,15 @@ export function getAllTelosData(): TelosFile[] {
       }
 
       // Also scan for CSV files in data subdirectory
-      const dataDir = path.join(TELOS_DIR, 'data')
-      if (fs.existsSync(dataDir)) {
+      let dataDir: string | undefined
+      try { dataDir = confinedPath(TELOS_DIR, 'data') } catch { /* Outside TELOS. */ }
+      if (dataDir && fs.statSync(dataDir, { throwIfNoEntry: false })?.isDirectory()) {
         const csvFiles = fs.readdirSync(dataDir)
 
         for (const filename of csvFiles) {
           if (filename.endsWith('.csv') && !filename.startsWith('.')) {
             try {
-              const filePath = path.join(dataDir, filename)
+              const filePath = fs.realpathSync(confinedPath(TELOS_DIR, path.join('data', filename)))
               const stats = fs.statSync(filePath)
 
               if (stats.isFile()) {

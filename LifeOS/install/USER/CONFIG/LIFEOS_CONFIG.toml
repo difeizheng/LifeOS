@@ -13,30 +13,49 @@
 [principal]
 name = "Your Name"                 # required — your display name
 pronunciation = ""                 # optional — phonetic spelling if needed
-timezone = "America/Los_Angeles"   # required — IANA timezone
+timezone = "{{TIMEZONE}}"   # required — IANA timezone; the installer writes the machine's zone here
 hometown = ""                      # optional
 currency = "USD"                   # optional — ISO 4217, drives Pulse Finances tab formatting
 
 [da]
 name = "Aria"                      # required — your DA's name (rename to anything)
+# confirmed = true                 # set this only if the name you chose IS "Aria", so it is not read as the unanswered default
 full_name = ""
 display_name = ""
 color = "#3B82F6"
 
 [da.voices.main]
-voice_id = "21m00Tcm4TlvDq8ikWAM"  # required — ElevenLabs voice_id (public default; set yours in Interview)
-voice_name = "Rachel"
-stability = 0.85
-similarity_boost = 0.7
-style = 0.3
-speed = 1.0
-use_speaker_boost = true
-volume = 1.0
+voice_id = "EXAVITQu4vr4xnSDxMaL"  # ElevenLabs voice_id (public default, a premade voice every plan can use; the Interview sets yours); voice stays off until ELEVENLABS_API_KEY is set
+voice_name = "Sarah"
+volume = 1.0                       # playback volume, 0 to 1.0
 
 [integrations.cloudflare]
 # Token lives in ~/.claude/.env (never here). Account ID is non-secret.
 token_env_var = "CLOUDFLARE_API_TOKEN"
 
+[integrations.people]
+profile_inference_consent = false       # Share contact details and recent interaction subjects with the configured inference provider.
+profile_direct_messages_consent = false # Also share recent direct-message excerpts. Requires profile_inference_consent.
+
+[integrations.errata]
+recommendation_openai_consent = false   # Share conversation excerpts for Errata recommendations and rechecks.
+
+[launcher]
+start_in_config_root = false       # Start Claude in the config root unless --local is passed.
+subscription_only = false          # Remove ANTHROPIC_API_KEY from Claude's environment for subscription login.
+update_with_git = false            # This config root is a LifeOS source checkout; 'lifeos update' refuses and says to use git.
+
+[prompt_processing]
+followup_model = true              # false: follow-up prompts keep the session's tab title and make no model request for the current task.
+
+[micro_integrity]
+# writable_prefixes = ["LIFEOS/DOCUMENTATION/"]   # set: the doc sync writes only docs under these config-root paths and flags the rest; unset: any unprotected doc.
+
 [paths]
+# user_dir and projects_dir are resolved by LifeosConfig.ts. The values below are
+# the fallback defaults. If CLAUDE_CONFIG_DIR or LIFEOS_SKILLS_DIR env vars are
+# set (for project-scoped installs), those override these hardcoded paths. Edit
+# these only to relocate within the default install root.
+# public issue #1665, @rogdex24
 user_dir = "~/.claude/LIFEOS/USER"
 projects_dir = "~/Projects"

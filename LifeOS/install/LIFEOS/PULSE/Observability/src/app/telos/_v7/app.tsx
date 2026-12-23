@@ -7,7 +7,12 @@
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import EmptyStateGuide from "@/components/EmptyStateGuide";
-import { type Telos, type Goal } from "./data";
+import SampleMark, { sampledScope } from "@/components/SampleMark";
+import { TelosRiskBoard } from "./risk-board";
+import { PageHeader } from "@/components/ui/chrome";
+import { Target } from "lucide-react";
+import { TitleStats } from "./overview";
+import { fmtCur, type Telos } from "./data";
 import { Hero } from "./hero";
 import {
   Problems,
@@ -23,11 +28,20 @@ import { Stranded } from "./stranded";
 import { SectionNav } from "./section-nav";
 import { SubTabs } from "./subtabs";
 import { What } from "./what";
-import { GoalModal } from "./modal";
-import { TraceModal } from "./trace";
-import { useTweaks, TweakPanel } from "./tweaks";
+import { useTweaks } from "./tweaks";
 import { FileEditor } from "./file-editor";
 import { useTelosData } from "./use-telos-data";
+import { CampaignsBehind } from "./campaigns-behind";
+import { TelosSampleContext } from "./sample-context";
+
+/**
+ * True when the TELOS the page holds has nothing to draw: no goal, mission, problem or strategy. The setup guide draws only
+ * then. A TELOS never set up arrives as the shipped sample (Pulse ISA F67), which is never empty, so the guide is left for
+ * an answer with no sample over it (a sample that failed to load).
+ */
+export function telosIsFresh(telos: Telos): boolean {
+  return telos.goals.length === 0 && telos.missions.length === 0 && telos.problems.length === 0 && telos.strategies.length === 0;
+}
 
 // View kind — persisted to localStorage.
 type ViewKind = "columns" | "tree" | "graph";
@@ -37,9 +51,10 @@ interface LifeosLogoProps {
 }
 
 export function LifeosLogo({ size = 22 }: LifeosLogoProps) {
-  const NAVY = "#002B9D";
-  const AZ = "#3B82F6";
-  const SKY = "#9ACBFF";
+  // Halo: the mark is drawn in the instrument's own light (navy track, ash and halo bars).
+  const NAVY = "var(--slate)";
+  const AZ = "var(--halo)";
+  const SKY = "var(--ash)";
   const W = 100;
   const rowH = 18;
   const gap = 2;
@@ -67,42 +82,6 @@ export function LifeosLogo({ size = 22 }: LifeosLogoProps) {
       <rect x="65" y={y(4)} width="25" height={rowH} fill={AZ} />
       <rect x="90" y={y(4)} width="10" height={rowH} fill={SKY} />
     </svg>
-  );
-}
-
-interface ViewControlsProps {
-  view: ViewKind;
-  onView: (v: ViewKind) => void;
-  showIds: boolean;
-  onToggleIds: () => void;
-}
-
-function ViewControls({ view, onView, showIds, onToggleIds }: ViewControlsProps) {
-  const views: ViewKind[] = ["columns", "tree", "graph"];
-  return (
-    <div className="telos-view-controls">
-      <div className="view-seg">
-        {views.map((v) => (
-          <button
-            key={v}
-            className={view === v ? "on" : ""}
-            onClick={() => onView(v)}
-            type="button"
-          >
-            {v}
-          </button>
-        ))}
-      </div>
-      <button
-        className={"id-toggle" + (showIds ? " on" : "")}
-        onClick={onToggleIds}
-        title="显示 TELOS ID"
-        type="button"
-      >
-        <span className="id-toggle-dot" />
-        <span>ID</span>
-      </button>
-    </div>
   );
 }
 
@@ -151,22 +130,22 @@ export function TreeView({ telos, onTrace, showIds }: CommonViewProps) {
     <section className="tree-view">
       <header className="band-head">
         <div>
-          <h2 className="band-title">全部 11 个原语 · 自顶向下</h2>
-          <p className="band-sub">TELOS 模型按依赖顺序排列。点击任意节点进行追踪。</p>
+          <h2 className="band-title">All 11 primitives · top-down</h2>
+          <p className="band-sub">The full TELOS model in dependency order. Click any node to trace.</p>
         </div>
       </header>
       <div className="tree-list">
-        {row("理想状态", "var(--sky)",      telos.dimensions, (d) => `${d.label} · ${d.cur}→${d.ideal}`, (d) => d.id)}
-        {row("问题",    "var(--bad)",      telos.problems,   (p) => p.title, (p) => p.id)}
-        {row("使命",     "var(--warm)",     telos.missions,   (m) => `${m.horizon} — ${m.title}`, (m) => m.id)}
-        {row("目标",       "var(--ok)",       telos.goals,      (g) => g.title, (g) => g.id)}
-        {row("指标",     "var(--azure)",    telos.metrics,    (m) => `${m.label} · ${m.value}${m.unit}`, (m) => m.id)}
-        {row("挑战",  "var(--warm)",     telos.challenges, (c) => c.title, (c) => c.id)}
-        {row("策略",  "var(--accent-2)", telos.strategies, (s) => s.title.split("—")[0].trim(), (s) => s.id)}
-        {row("项目",    "var(--sky)",      telos.projects,   (p) => p.title, (p) => p.id)}
-        {row("工作",        "var(--text-2)",   allWork,          (w) => w.title, (w) => w.id)}
-        {row("团队",        "var(--accent-2)", telos.team,       (t) => `${t.name} — ${t.role}`, (t) => t.id)}
-        {row("预算",      "var(--money)",    telos.budget,     (b) => `${b.label} · ${b.value}/${b.of}`, (b) => b.id)}
+        {row("Ideal State", "var(--sky)",      telos.dimensions, (d) => `${d.label} · ${fmtCur(d.cur)}→${d.ideal}`, (d) => d.id)}
+        {row("Problems",    "var(--bad)",      telos.problems,   (p) => p.title, (p) => p.id)}
+        {row("Mission",     "var(--warm)",     telos.missions,   (m) => `${m.horizon} — ${m.title}`, (m) => m.id)}
+        {row("Goals",       "var(--ok)",       telos.goals,      (g) => g.title, (g) => g.id)}
+        {row("Metrics",     "var(--azure)",    telos.metrics,    (m) => `${m.label} · ${m.value}${m.unit}`, (m) => m.id)}
+        {row("Challenges",  "var(--warm)",     telos.challenges, (c) => c.title, (c) => c.id)}
+        {row("Strategies",  "var(--accent-2)", telos.strategies, (s) => s.title.split("—")[0].trim(), (s) => s.id)}
+        {row("Projects",    "var(--sky)",      telos.projects,   (p) => p.title, (p) => p.id)}
+        {row("Work",        "var(--text-2)",   allWork,          (w) => w.title, (w) => w.id)}
+        {row("Team",        "var(--accent-2)", telos.team,       (t) => `${t.name} — ${t.role}`, (t) => t.id)}
+        {row("Budget",      "var(--money)",    telos.budget,     (b) => `${b.label} · ${b.value}/${b.of}`, (b) => b.id)}
       </div>
     </section>
   );
@@ -185,14 +164,14 @@ type GraphEdge = [string, string, string];
 export function GraphView({ telos, onTrace }: CommonViewProps) {
   // Radial layered layout: Mission at center, expanding outward through layers.
   const layers: Array<{ key: string; color: string; items: Array<{ id: string; label: string }> }> = [
-    { key: "ideal",   color: "#7DD3FC", items: telos.dimensions.map((d) => ({ id: d.id, label: d.label })) },
-    { key: "problem", color: "#F87171", items: telos.problems.map((p) => ({ id: p.id, label: p.title })) },
-    { key: "mission", color: "#BAE6FD", items: telos.missions.filter((m) => m.active).map((m) => ({ id: m.id, label: m.horizon })) },
-    { key: "goal",    color: "#4ADE80", items: telos.goals.map((g) => ({ id: g.id, label: g.id })) },
-    { key: "metric",  color: "#3B82F6", items: telos.metrics.map((m) => ({ id: m.id, label: m.id })) },
-    { key: "strat",   color: "#A5B4FC", items: telos.strategies.map((s) => ({ id: s.id, label: s.id })) },
-    { key: "project", color: "#9ACBFF", items: telos.projects.map((p) => ({ id: p.id, label: p.title })) },
-    { key: "work",    color: "#9BB0D6", items: telos.projects.flatMap((p) => p.work).map((w) => ({ id: w.id, label: w.id })) },
+    { key: "ideal",   color: "var(--bone)", items: telos.dimensions.map((d) => ({ id: d.id, label: d.label })) },
+    { key: "problem", color: "var(--creative)", items: telos.problems.map((p) => ({ id: p.id, label: p.title })) },
+    { key: "mission", color: "var(--halo)", items: telos.missions.filter((m) => m.active).map((m) => ({ id: m.id, label: m.horizon })) },
+    { key: "goal",    color: "var(--health)", items: telos.goals.map((g) => ({ id: g.id, label: g.id })) },
+    { key: "metric",  color: "var(--freedom)", items: telos.metrics.map((m) => ({ id: m.id, label: m.id })) },
+    { key: "strat",   color: "var(--ash)", items: telos.strategies.map((s) => ({ id: s.id, label: s.id })) },
+    { key: "project", color: "var(--bone)", items: telos.projects.map((p) => ({ id: p.id, label: p.title })) },
+    { key: "work",    color: "var(--pewter)", items: telos.projects.flatMap((p) => p.work).map((w) => ({ id: w.id, label: w.id })) },
   ];
   const W = 1000;
   const H = 720;
@@ -221,29 +200,29 @@ export function GraphView({ telos, onTrace }: CommonViewProps) {
 
   const edges: GraphEdge[] = [];
   telos.goals.forEach((g) => {
-    g.dims.forEach((d) => edges.push([d, g.id, "rgba(125,211,252,0.18)"]));
+    g.dims.forEach((d) => edges.push([d, g.id, "var(--bone)"]));
     const m = telos.missions.find((mm) => mm.active);
-    if (m) edges.push([m.id, g.id, "rgba(186,230,253,0.22)"]);
-    g.metrics.forEach((mid) => edges.push([g.id, mid, "rgba(59,130,246,0.25)"]));
+    if (m) edges.push([m.id, g.id, "var(--halo)"]);
+    g.metrics.forEach((mid) => edges.push([g.id, mid, "var(--freedom)"]));
   });
   telos.strategies.forEach((s) => {
-    s.implements.forEach((gid) => edges.push([gid, s.id, "rgba(165,180,252,0.22)"]));
+    s.implements.forEach((gid) => edges.push([gid, s.id, "var(--ash)"]));
   });
   telos.projects.forEach((p) => {
-    edges.push([p.strategy, p.id, "rgba(154,203,255,0.26)"]);
-    p.work.forEach((w) => edges.push([p.id, w.id, "rgba(155,176,214,0.22)"]));
+    edges.push([p.strategy, p.id, "var(--bone)"]);
+    p.work.forEach((w) => edges.push([p.id, w.id, "var(--pewter)"]));
   });
   const m1 = telos.missions.find((m) => m.active);
   if (m1 && m1.addresses) {
-    m1.addresses.forEach((pid) => edges.push([m1.id, pid, "rgba(248,113,113,0.25)"]));
+    m1.addresses.forEach((pid) => edges.push([m1.id, pid, "var(--creative)"]));
   }
 
   return (
     <section className="graph-view">
       <header className="band-head">
         <div>
-          <h2 className="band-title">图谱 · 所有原语及其链接</h2>
-          <p className="band-sub">以使命为中心的同心圆层。点击任意节点进行追踪。</p>
+          <h2 className="band-title">Graph · all primitives and their links</h2>
+          <p className="band-sub">Concentric layers radiating out from Mission. Click any node to trace.</p>
         </div>
       </header>
       <div className="graph-wrap">
@@ -260,6 +239,7 @@ export function GraphView({ telos, onTrace }: CommonViewProps) {
                 d={`M ${pa.x} ${pa.y} Q ${mx} ${my} ${pb.x} ${pb.y}`}
                 fill="none"
                 stroke={c}
+                strokeOpacity={0.24}
                 strokeWidth="0.8"
               />
             );
@@ -277,8 +257,8 @@ export function GraphView({ telos, onTrace }: CommonViewProps) {
                 <text
                   x={p.x}
                   y={p.y + (p.layer === "mission" ? 4 : -12)}
-                  fill="var(--text-2)"
-                  fontSize={p.layer === "mission" ? 11 : 10}
+                  fill={p.layer === "mission" ? "var(--abyss)" : "var(--ash)"}
+                  fontSize={12}
                   textAnchor="middle"
                   fontFamily="var(--sans)"
                 >
@@ -300,12 +280,10 @@ function isViewKind(v: string | null): v is ViewKind {
 }
 
 function App() {
-  const { telos, refetch, isPersonalized, error } = useTelosData();
+  const { telos, refetch, isPersonalized, error, sample } = useTelosData();
   const [mission, setMission] = useState<string>("M0");
-  const [openGoal, setOpenGoal] = useState<Goal | null>(null);
-  const [traceId, setTraceId] = useState<string | null>(null);
   const [editingFile, setEditingFile] = useState<string | null>(null);
-  const [showIds, setShowIds] = useState<boolean>(false);
+  const showIds = false;
   const [view, setView] = useState<ViewKind>("columns");
   const tweaks = useTweaks();
 
@@ -333,30 +311,42 @@ function App() {
 
   if (!telos) {
     return (
-      <div style={{ padding: 40, color: "#E8EFFF" }}>
+      <div style={{ padding: 40, color: "var(--halo)", fontSize: 15 }}>
         {error ? (
           <>
-            <div style={{ marginBottom: 12 }}>无法从 Pulse 守护进程加载 TELOS ({error})。</div>
-            <button onClick={refetch} style={{ padding: "6px 14px", cursor: "pointer" }}>重试</button>
+            <div style={{ marginBottom: 12, color: "var(--flare)" }}>Can&rsquo;t load TELOS from the Pulse daemon ({error}).</div>
+            <button onClick={refetch} style={{ padding: "6px 14px", cursor: "pointer", border: "1px solid var(--line-2)", borderRadius: 6, color: "var(--ash)", fontWeight: 600 }}>Retry</button>
           </>
         ) : (
-          "加载中…"
+          "Loading…"
         )}
       </div>
     );
   }
 
   const common: CommonViewProps = { telos, onTrace: trace, showIds };
-  const isFreshInstall =
-    telos.goals.length === 0 &&
-    telos.missions.length === 0 &&
-    telos.problems.length === 0 &&
-    telos.strategies.length === 0;
+  const isFreshInstall = telosIsFresh(telos);
 
   return (
-    <>
-      {view === "columns" && <SectionNav />}
-      <main
+    <TelosSampleContext.Provider value={sample}>
+    <div className="tv7">
+      <div className="frame tg-title-frame" style={{ paddingBottom: 0 }}>
+        <PageHeader
+          icon={Target}
+          title="Telos"
+          subtitle="Your mission, goals and the work under them, measured against the life you are aiming for."
+          actions={isFreshInstall ? undefined : (
+            <span className="flex flex-wrap items-center gap-x-4 gap-y-2 min-w-0">
+              {/* A TELOS never set up draws the shipped sample under its mark (Pulse ISA F67, ISC-1325). */}
+              {sample && <SampleMark sample={sample} />}
+              <span data-sensitive><TitleStats telos={telos} calm={!!sample} /></span>
+            </span>
+          )}
+        />
+      </div>
+      <SectionNav key={view} />
+      {/* public issue #2361, @cristbc: the layout owns the one main landmark */}
+      <div
         className="frame"
         data-tone={tweaks.vals.narrativeTone}
         data-view={view}
@@ -365,26 +355,27 @@ function App() {
           <div style={{ padding: "20px 24px 0" }}>
             <EmptyStateGuide
               section="Telos"
-              description="你的使命、目标、问题、策略，以及工作背后的叙事——加载到每个 LifeOS 会话中。"
+              description="Your missions, goals, problems, strategies, and the narratives behind your work — loaded into every LifeOS session."
               userDir="TELOS"
-              daPromptExample="带我完成使命和目标的设置"
+              daPromptExample="walk me through setting up my mission and goals"
             />
           </div>
         )}
-        {/* All TELOS content is personal — data-sensitive so Observer mode blurs
-            it while page chrome (header, section nav, view controls, footer)
-            stays visible. Wrappers replicate .frame's column gap. */}
-        {view === "tree"  && <div data-sensitive><TreeView {...common} /></div>}
-        {view === "graph" && <div data-sensitive><GraphView {...common} /></div>}
-        {view === "columns" && (
-          <div data-sensitive style={{ display: "flex", flexDirection: "column", gap: 48 }}>
-            <Hero telos={telos} tone={tweaks.vals.narrativeTone} showIds={showIds} onTrace={trace} openFile={openFile} isPersonalized={isPersonalized} />
+        {/* All TELOS content is personal; observer mode withholds it at the daemon and draws the example TELOS
+            (Pulse ISA F73), so data-sensitive here is inert. Wrappers replicate .frame's column gap. */}
+        {!isFreshInstall && view === "tree"  && <div data-sensitive><TreeView {...common} /></div>}
+        {!isFreshInstall && view === "graph" && <div data-sensitive><GraphView {...common} /></div>}
+        {!isFreshInstall && view === "columns" && (
+          // A sample TELOS draws in the calm scope (Pulse ISA F67): no problem, gap or stuck mark wears an alarm colour.
+          <div data-sensitive {...sampledScope(sample)} style={{ display: "flex", flexDirection: "column", gap: 28 }}>
+            <Hero telos={telos} tone={tweaks.vals.narrativeTone} showIds={showIds} onTrace={trace} openFile={openFile} isPersonalized={isPersonalized || !!sample} />
             <Problems {...common} />
             <MissionGoals
               {...common}
               missionId={mission}
               onMission={setMission}
               onOpenGoal={(g) => openItem(g.id)}
+              goalsNote={<CampaignsBehind />}
             />
             <Metrics {...common} />
             <ChallengeStrategy {...common} onOpenGoal={(g) => openItem(g.id)} />
@@ -393,23 +384,24 @@ function App() {
             <Budget {...common} />
             <Recommendations {...common} />
             <Stranded telos={telos} showIds={showIds} openFile={openFile} />
-            <SubTabs telos={telos} openFile={openFile} />
+            <SubTabs telos={telos} />
             <Preferences telos={telos} openFile={openFile} />
           </div>
         )}
+        <TelosRiskBoard />
         <footer className="ftr">
-          <span>LifeOS · 生活操作系统</span>
+          <span style={{ whiteSpace: "nowrap" }}>LifeOS · Life Operating System</span>
           <span className="ftr-sep">·</span>
-          <span>图谱同步于三分钟前</span>
-          <span className="ftr-sep">·</span>
-          <span>
-            11 个原语 · {telos.goals.length} 个目标 · {telos.metrics.length} 个指标 · {telos.team.length} 位团队成员
-          </span>
+          <span style={{ whiteSpace: "nowrap" }}>11 primitives</span>
+          {!isFreshInstall && (
+            <>
+              <span style={{ whiteSpace: "nowrap" }}>{`${telos.goals.length} goals`}</span>
+              <span style={{ whiteSpace: "nowrap" }}>{`${telos.metrics.length} metrics`}</span>
+              <span style={{ whiteSpace: "nowrap" }}>{`${telos.team.length} on team`}</span>
+            </>
+          )}
         </footer>
-      </main>
-      <GoalModal telos={telos} goal={openGoal} onClose={() => setOpenGoal(null)} showIds={showIds} />
-      <TraceModal telos={telos} id={traceId} onTrace={setTraceId} onClose={() => setTraceId(null)} />
-      <TweakPanel vals={tweaks.vals} set={tweaks.set} visible={tweaks.visible} />
+      </div>
       <FileEditor
         open={!!editingFile}
         filename={editingFile}
@@ -419,7 +411,8 @@ function App() {
           refetch();
         }}
       />
-    </>
+    </div>
+    </TelosSampleContext.Provider>
   );
 }
 

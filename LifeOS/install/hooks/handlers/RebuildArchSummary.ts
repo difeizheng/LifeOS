@@ -8,7 +8,7 @@
  * DOCUMENTATION/ARCHITECTURE_SUMMARY.md, invokes Tools/ArchitectureSummaryGenerator.ts to
  * regenerate it.
  *
- * TRIGGER: called from DocIntegrity.hook.ts on SessionEnd.
+ * TRIGGER: SessionEnd (step arch-summary of SessionEndMaintenance.hook.ts).
  *
  * DESIGN:
  * - No Components dir tracking (deprecated pipeline removed in v5.0).
@@ -20,9 +20,26 @@ import { statSync, readdirSync, existsSync } from "fs";
 import { join } from "path";
 import { spawn } from "child_process";
 import { getLifeosDir, getClaudeDir } from "../lib/paths";
+import { emitFindingSet } from "../lib/events";
+
+/** Event type the SessionStart advisory digest reads. public issue #2506, @drpaulobernardy */
+export const ARCH_SUMMARY_EVENT = "doc.integrity.arch_summary";
+
+/**
+ * Record the outcome of one completed rebuild attempt. Emitted on success too
+ * (empty set), which is what clears the digest line — see the emission
+ * contract in hooks/lib/events.ts.
+ */
+export function emitArchSummaryResult(failure: string | null, path?: string): void {
+  emitFindingSet({
+    type: ARCH_SUMMARY_EVENT,
+    source: "RebuildArchSummary",
+    findings: failure ? [{ kind: "rebuild_failed", key: "rebuild_failed", detail: `ARCHITECTURE_SUMMARY.md not regenerated: ${failure}` }] : [],
+  }, path);
+}
 
 export async function handleRebuildArchSummary(): Promise<void> {
-  const paiDir = getLifeosDir();
+  const lifeosDir = getLifeosDir();
   const claudeDir = getClaudeDir();
   // Both paths were wrong, in ways that hid each other.
   //   1. The generator writes ARCHITECTURE_SUMMARY.md (ArchitectureSummaryGenerator.ts
@@ -33,8 +50,8 @@ export async function handleRebuildArchSummary(): Promise<void> {
   //   2. The directory is TOOLS, not Tools. existsSync only resolved on case-insensitive
   //      macOS; on Linux — which install.sh explicitly supports — the guard below
   //      returned early and the summary was never regenerated, silently.
-  const output = join(paiDir, "DOCUMENTATION", "ARCHITECTURE_SUMMARY.md");
-  const generator = join(paiDir, "TOOLS/ArchitectureSummaryGenerator.ts");
+  const output = join(lifeosDir, "DOCUMENTATION", "ARCHITECTURE_SUMMARY.md");
+  const generator = join(lifeosDir, "TOOLS/ArchitectureSummaryGenerator.ts");
 
   if (!existsSync(generator)) return;
 
@@ -42,18 +59,18 @@ export async function handleRebuildArchSummary(): Promise<void> {
     const outputStat = existsSync(output) ? statSync(output) : null;
     if (!outputStat) {
       console.error("[RebuildArchSummary] Architecture summary missing - regenerating");
-      await rebuild(generator, paiDir);
+      emitArchSummaryResult(await rebuild(generator, lifeosDir));
       return;
     }
 
     const trackedDirs = [
-      join(paiDir, ""),
-      join(paiDir, "DOCUMENTATION"),
+      join(lifeosDir, ""),
+      join(lifeosDir, "DOCUMENTATION"),
       join(claudeDir, "hooks"),
-      join(paiDir, "ALGORITHM"),
-      join(paiDir, "TOOLS"),
-      join(paiDir, "USER", "CONFIG"),
-      join(paiDir, "USER", "SECURITY"),
+      join(lifeosDir, "ALGORITHM"),
+      join(lifeosDir, "TOOLS"),
+      join(lifeosDir, "USER", "CONFIG"),
+      join(lifeosDir, "USER", "SECURITY"),
     ];
 
     const trackedExtensions = new Set([".ts", ".md", ".yaml", ".yml", ".sh", ".json"]);
@@ -94,12 +111,13 @@ export async function handleRebuildArchSummary(): Promise<void> {
     if (newestMtime > outputStat.mtimeMs) {
       const rel = newestSystemFile.replace(claudeDir + "/", "");
       console.error(`[RebuildArchSummary] System file changed (${rel}) - regenerating`);
-      await rebuild(generator, paiDir);
+      emitArchSummaryResult(await rebuild(generator, lifeosDir));
     } else {
       console.error("[RebuildArchSummary] DOCUMENTATION/ARCHITECTURE_SUMMARY.md is current");
     }
   } catch (error) {
     console.error("[RebuildArchSummary] Error checking architecture summary:", error);
+    emitArchSummaryResult(`check threw: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
@@ -115,18 +133,19 @@ export async function handleRebuildArchSummary(): Promise<void> {
  */
 const REBUILD_TIMEOUT_MS = 8000;
 
-async function rebuild(generator: string, cwd: string): Promise<void> {
+/** Resolves null on success, or the reason the summary was not regenerated. */
+async function rebuild(generator: string, cwd: string): Promise<string | null> {
   return new Promise((resolve) => {
     const proc = spawn("bun", [generator, "generate"], { cwd, stdio: "pipe" });
 
     let stderr = "";
     let settled = false;
-    const finish = () => { if (!settled) { settled = true; clearTimeout(timer); resolve(); } };
+    const finish = (failure: string | null) => { if (!settled) { settled = true; clearTimeout(timer); resolve(failure); } };
 
     const timer = setTimeout(() => {
       console.error(`[RebuildArchSummary] Generator exceeded ${REBUILD_TIMEOUT_MS}ms — killed. Summary left unchanged.`);
       try { proc.kill("SIGKILL"); } catch { /* already gone */ }
-      finish();
+      finish(`generator exceeded ${REBUILD_TIMEOUT_MS}ms`);
     }, REBUILD_TIMEOUT_MS);
 
     proc.stderr?.on("data", (chunk) => { stderr += chunk.toString(); });
@@ -134,15 +153,16 @@ async function rebuild(generator: string, cwd: string): Promise<void> {
     proc.on("close", (code) => {
       if (code === 0) {
         console.error("[RebuildArchSummary] Regenerated DOCUMENTATION/ARCHITECTURE_SUMMARY.md");
+        finish(null);
       } else if (!settled) {
         console.error(`[RebuildArchSummary] Regeneration failed (exit ${code}): ${stderr.trim()}`);
+        finish(`generator exit ${code}: ${stderr.trim().slice(0, 200)}`);
       }
-      finish();
     });
 
     proc.on("error", (err) => {
       console.error("[RebuildArchSummary] Spawn error:", err);
-      finish();
+      finish(`spawn error: ${err instanceof Error ? err.message : String(err)}`);
     });
   });
 }

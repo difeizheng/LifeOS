@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 /**
+ * @version 1.0.7.11
  * ActivityParser - Parse session activity for LifeOS repo update documentation
  *
  * Commands:
@@ -16,16 +17,15 @@
 import { parseArgs } from "util";
 import * as fs from "fs";
 import * as path from "path";
-import { homedir } from "node:os";
+import { getClaudeDir } from "./Paths"; // public issue #1974 @sabo961, PR #1918 @PigLardLord
+import { projectsDir, recentTranscripts, transcriptPath } from "./SessionTranscript";
 
 // ============================================================================
 // Configuration
 // ============================================================================
 
-const CLAUDE_DIR = path.join(homedir(), ".claude");
+const CLAUDE_DIR = getClaudeDir();
 const MEMORY_DIR = path.join(CLAUDE_DIR, "LIFEOS", "MEMORY");
-const USERNAME = process.env.USER || require("os").userInfo().username;
-const PROJECTS_DIR = path.join(CLAUDE_DIR, "projects", `-Users-${USERNAME}--claude`);  // Claude Code native storage
 const SYSTEM_UPDATES_DIR = path.join(MEMORY_DIR, "SYSTEMUPDATES");  // Canonical system change history
 
 // ============================================================================
@@ -43,7 +43,7 @@ interface ParsedActivity {
   session_id: string | null;
   categories: {
     skills: FileChange[];
-    workflows: FileChange[];
+    intents: FileChange[];
     tools: FileChange[];
     hooks: FileChange[];
     architecture: FileChange[];
@@ -72,11 +72,11 @@ const PATTERNS = {
   ],
 
   // Category patterns
-  skills: /skills\/[^/]+\/(SKILL\.md|Workflows\/|Tools\/|Data\/)/,
-  workflows: /Workflows\/.*\.md$/,
+  skills: /skills\/[^/]+\/(SKILL\.md|Intents\/|Tools\/|Data\/)/,
+  intents: /Intents\/.*\.md$/,
   tools: /skills\/[^/]+\/Tools\/.*\.ts$/,
   hooks: /hooks\/.*\.ts$/,
-  architecture: /(ARCHITECTURE|PAISYSTEMARCHITECTURE|SKILLSYSTEM)\.md$/i,
+  architecture: /(ARCHITECTURE|LIFEOSSYSTEMARCHITECTURE|SKILLSYSTEM)\.md$/i,
   documentation: /\.(md|txt)$/,
 };
 
@@ -86,10 +86,10 @@ function shouldSkip(filePath: string): boolean {
 
 function categorizeFile(filePath: string): keyof ParsedActivity["categories"] | null {
   if (shouldSkip(filePath)) return null;
-  if (!filePath.includes("/.claude/")) return null;
+  if (!isInstallFile(filePath)) return null;
 
   if (PATTERNS.skills.test(filePath)) return "skills";
-  if (PATTERNS.workflows.test(filePath)) return "workflows";
+  if (PATTERNS.intents.test(filePath)) return "intents";
   if (PATTERNS.tools.test(filePath)) return "tools";
   if (PATTERNS.hooks.test(filePath)) return "hooks";
   if (PATTERNS.architecture.test(filePath)) return "architecture";
@@ -104,9 +104,12 @@ function extractSkillName(filePath: string): string | null {
 }
 
 function getRelativePath(filePath: string): string {
-  const claudeIndex = filePath.indexOf("/.claude/");
-  if (claudeIndex === -1) return filePath;
-  return filePath.substring(claudeIndex + 9); // Skip "/.claude/"
+  return path.relative(CLAUDE_DIR, filePath);
+}
+
+function isInstallFile(filePath: string): boolean {
+  const relative = getRelativePath(filePath);
+  return path.isAbsolute(filePath) && relative !== "" && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
 // ============================================================================
@@ -131,39 +134,17 @@ interface ProjectsEntry {
   timestamp?: string;
 }
 
-/**
- * Get session files from today (modified within last 24 hours)
- */
-function getTodaySessionFiles(): string[] {
-  if (!fs.existsSync(PROJECTS_DIR)) {
-    return [];
-  }
-
-  const now = Date.now();
-  const oneDayAgo = now - 24 * 60 * 60 * 1000;
-
-  const files = fs.readdirSync(PROJECTS_DIR)
-    .filter(f => f.endsWith('.jsonl'))
-    .map(f => ({
-      name: f,
-      path: path.join(PROJECTS_DIR, f),
-      mtime: fs.statSync(path.join(PROJECTS_DIR, f)).mtime.getTime()
-    }))
-    .filter(f => f.mtime > oneDayAgo)
-    .sort((a, b) => b.mtime - a.mtime);
-
-  return files.map(f => f.path);
-}
-
 async function parseEvents(sessionFilter?: string): Promise<ParsedActivity> {
   const today = new Date();
   const dateStr = today.toISOString().split("T")[0];
 
-  // Get today's session files from projects/
-  const sessionFiles = getTodaySessionFiles();
+  const exact = sessionFilter && /^[a-zA-Z0-9_-]+$/.test(sessionFilter) ? transcriptPath(sessionFilter) : null;
+  const sessionFiles = sessionFilter
+    ? exact ? [exact] : []
+    : recentTranscripts(today.getTime() - 24 * 60 * 60 * 1000).sort((a, b) => b.mtimeMs - a.mtimeMs).map((entry) => entry.path);
 
   if (sessionFiles.length === 0) {
-    console.error(`No session files found for today in: ${PROJECTS_DIR}`);
+    console.error(sessionFilter ? "No transcript found for that exact session ID" : `No recent session files found in ${projectsDir()}`);
     return emptyActivity(dateStr, sessionFilter || null);
   }
 
@@ -171,11 +152,6 @@ async function parseEvents(sessionFilter?: string): Promise<ParsedActivity> {
   const entries: ProjectsEntry[] = [];
 
   for (const sessionFile of sessionFiles) {
-    // If filtering by session, check filename matches
-    if (sessionFilter && !sessionFile.includes(sessionFilter)) {
-      continue;
-    }
-
     const content = fs.readFileSync(sessionFile, "utf-8");
     const lines = content.split("\n").filter(line => line.trim());
 
@@ -203,7 +179,7 @@ async function parseEvents(sessionFilter?: string): Promise<ParsedActivity> {
       // Write tool = new files
       if (contentItem.name === "Write" && contentItem.input?.file_path) {
         const filePath = contentItem.input.file_path;
-        if (filePath.includes("/.claude/")) {
+        if (isInstallFile(filePath)) {
           filesCreated.add(filePath);
         }
       }
@@ -211,7 +187,7 @@ async function parseEvents(sessionFilter?: string): Promise<ParsedActivity> {
       // Edit tool = modified files
       if (contentItem.name === "Edit" && contentItem.input?.file_path) {
         const filePath = contentItem.input.file_path;
-        if (filePath.includes("/.claude/")) {
+        if (isInstallFile(filePath)) {
           filesModified.add(filePath);
         }
       }
@@ -226,7 +202,7 @@ async function parseEvents(sessionFilter?: string): Promise<ParsedActivity> {
   // Categorize changes
   const categories: ParsedActivity["categories"] = {
     skills: [],
-    workflows: [],
+    intents: [],
     tools: [],
     hooks: [],
     architecture: [],
@@ -267,8 +243,8 @@ async function parseEvents(sessionFilter?: string): Promise<ParsedActivity> {
   if (categories.hooks.length > 0) {
     summaryParts.push(`${categories.hooks.length} hook(s)`);
   }
-  if (categories.workflows.length > 0) {
-    summaryParts.push(`${categories.workflows.length} workflow(s)`);
+  if (categories.intents.length > 0) {
+    summaryParts.push(`${categories.intents.length} intent(s)`);
   }
   if (categories.architecture.length > 0) {
     summaryParts.push("architecture changes");
@@ -291,7 +267,7 @@ function emptyActivity(date: string, sessionId: string | null): ParsedActivity {
     session_id: sessionId,
     categories: {
       skills: [],
-      workflows: [],
+      intents: [],
       tools: [],
       hooks: [],
       architecture: [],
@@ -310,7 +286,7 @@ function emptyActivity(date: string, sessionId: string | null): ParsedActivity {
 // ============================================================================
 
 type SignificanceLabel = 'trivial' | 'minor' | 'moderate' | 'major' | 'critical';
-type ChangeType = 'skill_update' | 'structure_change' | 'doc_update' | 'hook_update' | 'workflow_update' | 'config_update' | 'tool_update' | 'multi_area';
+type ChangeType = 'skill_update' | 'structure_change' | 'doc_update' | 'hook_update' | 'intent_update' | 'workflow_update' | 'config_update' | 'tool_update' | 'multi_area';
 
 function determineChangeType(activity: ParsedActivity): ChangeType {
   const { categories } = activity;
@@ -324,7 +300,7 @@ function determineChangeType(activity: ParsedActivity): ChangeType {
   // Priority order for single-category determination
   if (categories.hooks.length > 0) return 'hook_update';
   if (categories.tools.length > 0) return 'tool_update';
-  if (categories.workflows.length > 0) return 'workflow_update';
+  if (categories.intents.length > 0) return 'intent_update';
   if (categories.architecture.length > 0) return 'structure_change';
   if (categories.skills.length > 0) return 'skill_update';
   if (categories.documentation.length > 0) return 'doc_update';
@@ -338,7 +314,7 @@ function determineSignificance(activity: ParsedActivity): SignificanceLabel {
   const hasArchitecture = categories.architecture.length > 0;
   const hasNewSkill = categories.skills.some(c => c.action === 'created' && c.file.endsWith('SKILL.md'));
   const hasNewTool = categories.tools.some(c => c.action === 'created');
-  const hasNewWorkflow = categories.workflows.some(c => c.action === 'created');
+  const hasNewIntent = categories.intents.some(c => c.action === 'created');
 
   // Critical: Breaking changes or major restructuring
   if (hasArchitecture && totalFiles >= 10) return 'critical';
@@ -346,10 +322,10 @@ function determineSignificance(activity: ParsedActivity): SignificanceLabel {
   // Major: New skills, significant features
   if (hasNewSkill) return 'major';
   if (hasArchitecture) return 'major';
-  if ((hasNewTool || hasNewWorkflow) && totalFiles >= 5) return 'major';
+  if ((hasNewTool || hasNewIntent) && totalFiles >= 5) return 'major';
 
-  // Moderate: Multi-file updates, new tools/workflows
-  if (hasNewTool || hasNewWorkflow) return 'moderate';
+  // Moderate: Multi-file updates, new tools/intents
+  if (hasNewTool || hasNewIntent) return 'moderate';
   if (totalFiles >= 5) return 'moderate';
   if (categories.hooks.length > 0) return 'moderate';
 
@@ -384,14 +360,14 @@ function generateTitle(activity: ParsedActivity): string {
     return `Created ${name} Tool for System`;
   }
 
-  // New workflow created
-  if (categories.workflows.some((c) => c.action === "created")) {
-    const newWorkflow = categories.workflows.find((c) => c.action === "created");
-    const name = extractName(newWorkflow!.file);
+  // New intent created
+  if (categories.intents.some((c) => c.action === "created")) {
+    const newIntent = categories.intents.find((c) => c.action === "created");
+    const name = extractName(newIntent!.file);
     if (skills_affected.length === 1) {
-      return `Added ${name} Workflow to ${skills_affected[0]}`;
+      return `Added ${name} Intent to ${skills_affected[0]}`;
     }
-    return `Created ${name} Workflow`;
+    return `Created ${name} Intent`;
   }
 
   // Hook changes - describe what hooks
@@ -409,14 +385,14 @@ function generateTitle(activity: ParsedActivity): string {
   if (skills_affected.length === 1) {
     const skill = skills_affected[0];
     const skillChanges = categories.skills;
-    const hasWorkflowMod = categories.workflows.length > 0;
+    const hasIntentMod = categories.intents.length > 0;
     const hasToolMod = categories.tools.length > 0;
 
-    if (hasWorkflowMod && hasToolMod) {
-      return `Enhanced ${skill} Workflows and Tools`;
+    if (hasIntentMod && hasToolMod) {
+      return `Enhanced ${skill} Intents and Tools`;
     }
-    if (hasWorkflowMod) {
-      return `Updated ${skill} Workflow Configuration`;
+    if (hasIntentMod) {
+      return `Updated ${skill} Intent Configuration`;
     }
     if (hasToolMod) {
       return `Modified ${skill} Tool Implementation`;
@@ -480,7 +456,8 @@ function formatChangeType(changeType: ChangeType): string {
     structure_change: 'Structure Change',
     doc_update: 'Documentation Update',
     hook_update: 'Hook Update',
-    workflow_update: 'Workflow Update',
+    intent_update: 'Intent Update',
+    workflow_update: 'Intent Update',
     config_update: 'Config Update',
     tool_update: 'Tool Update',
     multi_area: 'Multi-Area',
@@ -494,8 +471,8 @@ function generatePurpose(activity: ParsedActivity): string {
   if (categories.tools.some(c => c.action === 'created')) {
     return 'Add new tooling capability to the system';
   }
-  if (categories.workflows.some(c => c.action === 'created')) {
-    return 'Introduce new workflow for improved task execution';
+  if (categories.intents.some(c => c.action === 'created')) {
+    return 'Introduce new intent for improved task execution';
   }
   if (categories.hooks.length > 0) {
     return 'Update hook system for better lifecycle management';
@@ -515,7 +492,7 @@ function generateExpectedImprovement(activity: ParsedActivity): string {
   if (categories.tools.some(c => c.action === 'created')) {
     return 'New capabilities available for system tasks';
   }
-  if (categories.workflows.some(c => c.action === 'created')) {
+  if (categories.intents.some(c => c.action === 'created')) {
     return 'Streamlined execution of related tasks';
   }
   if (categories.hooks.length > 0) {
@@ -590,7 +567,7 @@ ${activity.summary}.
   // Add sections for non-empty categories
   const categoryNames: Record<keyof ParsedActivity["categories"], string> = {
     skills: "Skills",
-    workflows: "Workflows",
+    intents: "Intents",
     tools: "Tools",
     hooks: "Hooks",
     architecture: "Architecture",
@@ -609,12 +586,7 @@ ${activity.summary}.
     }
   }
 
-  content += `## Integrity Check
-
-- **References Found:** 0 files reference the changed paths
-- **References Updated:** 0
-
-## Verification
+  content += `## Verification
 
 *Auto-generated from session activity.*
 
@@ -675,8 +647,6 @@ Output: JSON with categorized changes (or filepath if --generate)
   process.exit(0);
 }
 
-// Default to --today if no option specified
-const useToday = values.today || (!values.session);
 const activity = await parseEvents(values.session);
 
 if (values.generate) {

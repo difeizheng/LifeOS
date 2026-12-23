@@ -1,0 +1,43 @@
+{
+  "defaults": {
+    "min_labels": 10,
+    "provisional_threshold": 0.85,
+    "proof_allow_external_checks": false,
+    "agentic_judge_allow_private_review": false
+  },
+  "judge-calibration": {
+    "mode": "shadow",
+    "note": "Registry home of the two floors a model-judge calibration record must clear to read earned (LIFEOS/TOOLS/lib/Calibration.ts calibrationFloors, moved out of code 2026-10-12): `agreement` is the share of the principal's labels the judge matched, `kappa` is Cohen's kappa over the same pairs. Never calls the engine: the budget is zero and nothing asks under this caller.",
+    "ground_truth": {
+      "agreement": null,
+      "kappa": null
+    },
+    "ground_truth_note": "No engine question: these are bars on a judge's measured agreement with principal-attested labels, not cuts on an engine answer.",
+    "corrective": {
+      "agreement": false,
+      "kappa": false
+    },
+    "fail": "open",
+    "budget": {
+      "calls_per_day": 0,
+      "tokens_per_day": 0
+    },
+    "thresholds": {
+      "agreement": {
+        "value": 0.85,
+        "calibrated": null,
+        "model": null,
+        "samples": 0,
+        "agreement": null
+      },
+      "kappa": {
+        "value": 0.4,
+        "calibrated": null,
+        "model": null,
+        "samples": 0,
+        "agreement": null
+      }
+    },
+    "enforce_evidence": null
+  }
+}

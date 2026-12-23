@@ -1,25 +1,30 @@
 #!/usr/bin/env bun
 /**
+ * @version 1.0.3.10
  * InstallCommitmentSweep.ts — Materialize com.lifeos.commitmentsweep.plist.template and bootstrap.
  *
  *   bun ~/.claude/LIFEOS/TOOLS/InstallCommitmentSweep.ts             # install
  *   bun ~/.claude/LIFEOS/TOOLS/InstallCommitmentSweep.ts --uninstall # remove
+ *   bun ~/.claude/LIFEOS/TOOLS/InstallCommitmentSweep.ts --status    # query
  *
- * Reads template, substitutes __HOME__ with $HOME, writes to ~/Library/LaunchAgents/,
+ * Reads template, substitutes {{BUN}}/{{BUN_DIR}}/{{HOME}}, writes to ~/Library/LaunchAgents/,
  * bootstraps via launchctl bootstrap. Idempotent — re-runs cleanly replace existing.
  */
 
 import { readFileSync, writeFileSync, existsSync, mkdirSync, unlinkSync } from "fs";
-import { join } from "path";
+import { dirname, join } from "path";
 import { spawnSync } from "child_process";
 import * as systemd from "./lib/SystemdUser";
 import { homedir } from "node:os";
+import { getClaudeDir, lifeosPath } from "./Paths"; // public issue #1974 @sabo961, PR #1918 @PigLardLord
+import { installVerb, type InstallVerb } from "./lib/InstallVerb";
+import { withRootEnv } from "./lib/PlistRootEnv";
 
 const HOME = process.env.HOME ?? process.env.USERPROFILE ?? homedir();
-const TEMPLATE = join(HOME, ".claude", "LIFEOS", "TOOLS", "com.lifeos.commitmentsweep.plist.template");
+const TEMPLATE = lifeosPath("TOOLS", "com.lifeos.commitmentsweep.plist.template");
 const TARGET_DIR = join(HOME, "Library", "LaunchAgents");
 const TARGET = join(TARGET_DIR, "com.lifeos.commitmentsweep.plist");
-const STATE_DIR = join(HOME, ".claude", "LIFEOS", "MEMORY", "STATE");
+const STATE_DIR = lifeosPath("MEMORY", "STATE");
 const LABEL = "com.lifeos.commitmentsweep";
 
 function uid(): string {
@@ -43,6 +48,12 @@ function uninstall(): void {
   }
 }
 
+function status(): void {
+  const loaded = launchctl(["list", LABEL]).code === 0;
+  console.log(`[InstallCommitmentSweep] ${LABEL} is ${loaded ? "loaded" : "not loaded"}`);
+  if (!loaded) process.exitCode = 1;
+}
+
 function install(): void {
   if (!existsSync(TEMPLATE)) {
     console.error(`[InstallCommitmentSweep] template missing: ${TEMPLATE}`);
@@ -51,9 +62,19 @@ function install(): void {
   mkdirSync(TARGET_DIR, { recursive: true });
   mkdirSync(STATE_DIR, { recursive: true });
 
+  // The bun running this installer IS the bun the job should run — resolving it
+  // from process.execPath (same shape as InstallPegWatch.ts) replaces the old
+  // hardcoded /opt/homebrew/bin/bun, which does not exist on Intel Homebrew or
+  // on a ~/.bun install, so launchd failed the job silently every morning.
+  // public issues #1875, @GRyndStone; #1880, @schmetti-dev
+  const bunBin = process.execPath;
   const raw = readFileSync(TEMPLATE, "utf8");
-  const materialized = raw.replaceAll("__HOME__", HOME);
-  writeFileSync(TARGET, materialized, { mode: 0o644 });
+  const materialized = raw
+    .replaceAll("{{BUN}}", bunBin)
+    .replaceAll("{{BUN_DIR}}", dirname(bunBin))
+    .replaceAll("{{HOME}}/.claude", getClaudeDir()) // the resolved install root before bare {{HOME}} (public issue #2812, @ronaldomt)
+    .replaceAll("{{HOME}}", HOME);
+  writeFileSync(TARGET, withRootEnv(materialized), { mode: 0o644 }); // the install-root variables (public issue #2812, @ronaldomt)
   console.log(`[InstallCommitmentSweep] wrote ${TARGET}`);
 
   // Bootout first in case an old version is loaded
@@ -78,10 +99,6 @@ function install(): void {
 }
 
 /* ── systemd --user backend (Linux only) ────────────────────────────────────
- * Strictly additive. Every line above is the launchd path and is unchanged;
- * on darwin nothing in this section executes. This installer's macOS half has
- * no --status branch, so --status stays Linux-only rather than being added to
- * the darwin path, which must not change.
  * ported from public PR #1698, @elhoim
  * ------------------------------------------------------------------------- */
 
@@ -91,28 +108,26 @@ async function linuxSpec(): Promise<systemd.UnitSpec> {
   return {
     label: LABEL,
     description: "LifeOS commitment sweep",
-    exec: [bunPath, join(HOME, ".claude", "LIFEOS", "TOOLS", "CommitmentSweep.ts")],
+    exec: [bunPath, lifeosPath("TOOLS", "CommitmentSweep.ts")],
     logPath: join(STATE_DIR, "com.lifeos.commitmentsweep.log"),
-    workingDirectory: join(HOME, ".claude"),
+    workingDirectory: getClaudeDir(),
     schedule: { kind: "calendar", hour: 7, minute: 0 },
   };
 }
 
-async function linuxMain(args: string[]): Promise<void> {
+async function linuxMain(verb: InstallVerb): Promise<void> {
   const spec = await linuxSpec();
   const log = (m: string) => console.log(`[InstallCommitmentSweep] ${m}`);
-  if (args.includes("--uninstall")) { await systemd.uninstall(spec, log); return; }
-  if (args.includes("--status")) { if (!(await systemd.status(spec, log))) process.exit(1); return; }
+  if (verb === "--uninstall") { await systemd.uninstall(spec, log); return; }
+  if (verb === "--status") { if (!(await systemd.status(spec, log))) process.exit(1); return; }
   if (!(await systemd.install(spec, log))) process.exit(1);
 }
 
 async function main() {
-  const args = process.argv.slice(2);
-  if (systemd.isLinux()) return linuxMain(args);
-  if (args.includes("--uninstall")) {
-    uninstall();
-    process.exit(0);
-  }
+  const verb = installVerb(process.argv, "InstallCommitmentSweep");
+  if (systemd.isLinux()) return linuxMain(verb);
+  if (verb === "--status") return status();
+  if (verb === "--uninstall") return uninstall();
   install();
 }
 

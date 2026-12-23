@@ -1,57 +1,53 @@
 #!/usr/bin/env bun
 /**
+ * @version 1.0.3.9
  * HealthSync foundation CLI.
  *
  * Usage:
  *   bun LIFEOS/TOOLS/HealthSync.ts pull
+ *   bun LIFEOS/TOOLS/HealthSync.ts backfill oura --since 2031-01-01   # one-off history pull
  *   bun LIFEOS/TOOLS/HealthSync.ts pull --source oura
  *   bun LIFEOS/TOOLS/HealthSync.ts status
  *   bun LIFEOS/TOOLS/HealthSync.ts current
  *   bun LIFEOS/TOOLS/HealthSync.ts auth oura
  */
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import type {
   Ctx,
   CurrentJson,
   LastNight,
+  OuraTokens,
   SourceName,
   SourceResult,
   SourceState,
   SourceStatus,
   SyncState,
-  TokenStore,
 } from "./healthsync/types";
 import {
   appendJsonl,
   buildCtx,
-  dayKeyLA,
-  isoNowLA,
+  dayKey,
+  isoNow,
   loadState,
-  loadTokens,
   saveState,
   saveTokens,
   timedFetch,
   withTimeout,
   writeJson,
 } from "./healthsync/store";
+import { lifeosPath } from "./Paths"; // public issue #1974 @sabo961, PR #1918 @PigLardLord
 
 type SourcePull = (ctx: Ctx) => Promise<SourceResult>;
 type SourceModule = { pull: SourcePull };
-type CliCommand = "pull" | "status" | "current" | "auth";
+type CliCommand = "pull" | "status" | "current" | "auth" | "backfill";
 
 const HOME = process.env.HOME ?? process.env.USERPROFILE ?? homedir();
 const PREFIX = "[HealthSync]";
 const SOURCE_NAMES: readonly SourceName[] = ["oura", "eightsleep", "apple", "function"];
-const CURRENT_PATH = join(HOME, ".claude", "LIFEOS", "USER", "HEALTH", "current.json");
-const HEALTHSYNC_LOG_PATH = join(
-  HOME,
-  ".claude",
-  "LIFEOS",
-  "MEMORY",
-  "OBSERVABILITY",
-  "healthsync.jsonl",
-);
+const CURRENT_PATH = lifeosPath("USER", "HEALTH", "current.json");
+const HEALTHSYNC_LOG_PATH = lifeosPath("MEMORY", "OBSERVABILITY", "healthsync.jsonl");
 const FRESH_MS = 25 * 60 * 60 * 1000;
 const RUN_TIMEOUT_MS = 60_000;
 const FETCH_TIMEOUT_MS = 15_000;
@@ -64,10 +60,47 @@ function usage(): string {
   return [
     "Usage:",
     "  bun LIFEOS/TOOLS/HealthSync.ts pull [--source oura|eightsleep|apple|function]",
-    "  bun LIFEOS/TOOLS/HealthSync.ts status",
+    "  bun LIFEOS/TOOLS/HealthSync.ts status [--source oura|eightsleep|apple|function]",
     "  bun LIFEOS/TOOLS/HealthSync.ts current",
     "  bun LIFEOS/TOOLS/HealthSync.ts auth oura",
+    "  bun LIFEOS/TOOLS/HealthSync.ts backfill oura --since YYYY-MM-DD [--overwrite] [--dry-run]",
   ].join("\n");
+}
+
+/**
+ * One-off history pull. Only Oura today: its cloud holds the whole ring
+ * history, and the hourly pull only ever asks for the last 7 days.
+ */
+async function runBackfill(args: string[]): Promise<number> {
+  const source = args[0];
+  if (source !== "oura") {
+    console.error(`${PREFIX} backfill supports: oura (got "${source ?? ""}")`);
+    return 1;
+  }
+  const sinceAt = args.indexOf("--since");
+  const since = sinceAt !== -1 ? args[sinceAt + 1] : undefined;
+  if (!since || since.startsWith("--")) {
+    console.error(`${PREFIX} backfill needs --since YYYY-MM-DD`);
+    return 1;
+  }
+  const ctx = await buildCtx();
+  const mod = (await loadSourceModule("oura")) as unknown as {
+    backfill: (c: Ctx, s: string, o: { overwrite?: boolean; dryRun?: boolean }) => Promise<import("./healthsync/oura").BackfillResult>;
+  };
+  const r = await mod.backfill(ctx, since, {
+    overwrite: args.includes("--overwrite"),
+    dryRun: args.includes("--dry-run"),
+  });
+  if (!r.ok) {
+    console.error(`${PREFIX} backfill failed: ${r.error}`);
+    return 1;
+  }
+  log(
+    `oura backfill ${r.since}..${r.until}: ${r.records} records over ${r.pages} pages → ${r.daysSeen} days ` +
+    `(${r.firstDay}..${r.lastDay}), ${r.written} written, ${r.skipped} already present` +
+    (args.includes("--dry-run") ? " [dry run]" : ""),
+  );
+  return 0;
 }
 
 function log(message: string): void {
@@ -120,7 +153,7 @@ async function modulePull(
   const startedAt = Date.now();
   try {
     const mod = await loader();
-    // True per-source bound (Cato finding): per-fetch 15s timeouts don't cap a
+    // A per-fetch timeout of 15 seconds cannot bound a
     // module doing sequential login + data calls (or a hung brctl).
     const result = await withTimeout(mod.pull(ctx), 25_000, `${source} pull`);
     return {
@@ -248,10 +281,11 @@ async function mostRecentSleepMetrics(
   sleepKey: string,
   lookback: number,
 ): Promise<Record<string, unknown> | null> {
-  const baseMs = Date.parse(`${day}T12:00:00Z`);
+  // The local day is already known. UTC is used only to step calendar dates.
+  const baseMs = Date.parse(`${day}T00:00:00Z`);
   for (let i = 0; i <= lookback; i++) {
     const probe = Number.isFinite(baseMs)
-      ? dayKeyLA(baseMs - i * 24 * 60 * 60 * 1000)
+      ? new Date(baseMs - i * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
       : day;
     const file = await guardedJson(join(ctx.dataDir, source, `${probe}.json`));
     const metrics = file === null ? null : nestedRecord(file, "metrics");
@@ -284,15 +318,20 @@ async function buildLastNight(ctx: Ctx, day: string): Promise<LastNight> {
   return lastNight;
 }
 
-function resultRecord(
+/**
+ * The per-source block of current.json. A source whose pull failed this run still carries its last good read from the
+ * merged sync state, so the snapshot can show the time of the last successful pull after a failure.
+ */
+export function resultRecord(
   results: SourceResult[],
   priorSources: Record<string, unknown> | null,
+  merged: SyncState = {},
 ): Record<SourceName, SourceResult> {
   const bySource = Object.fromEntries(
     SOURCE_NAMES.map((source) => [source, emptyResult(source, "unconfigured", null)]),
   ) as Record<SourceName, SourceResult>;
   // Single-source pulls must not clobber the other sources' last real status
-  // (Cato finding 2026-06-11): seed from the prior snapshot before overlaying.
+  // Seed from the prior snapshot before overlaying.
   if (priorSources !== null) {
     for (const source of SOURCE_NAMES) {
       const prior = priorSources[source];
@@ -302,27 +341,89 @@ function resultRecord(
     }
   }
   for (const result of results) {
-    bySource[result.source] = result;
+    bySource[result.source] = { ...result, lastSuccess: result.lastSuccess ?? merged[result.source]?.lastSuccess ?? null };
   }
   return bySource;
 }
 
-async function writeCurrent(ctx: Ctx, results: SourceResult[]): Promise<CurrentJson> {
-  const day = dayKeyLA(ctx.now.getTime());
+async function writeCurrent(ctx: Ctx, results: SourceResult[], merged: SyncState): Promise<CurrentJson> {
+  const day = dayKey(ctx.now.getTime());
   const prior = await guardedJson(CURRENT_PATH);
   const current: CurrentJson = {
-    generated_at: isoNowLA(ctx.now),
+    generated_at: isoNow(ctx.now),
     day,
     last_night: await buildLastNight(ctx, day),
-    sources: resultRecord(results, prior === null ? null : nestedRecord(prior, "sources")),
+    sources: resultRecord(results, prior === null ? null : nestedRecord(prior, "sources"), merged),
   };
   await writeJson(CURRENT_PATH, current);
   return current;
 }
 
+/**
+ * A day reaching this threshold of medium plus high activity resets workout freshness (State.ts W)
+ * even without a manual entry. Any workout Oura recorded that day also resets the counter regardless
+ * of duration, whether detected and confirmed, logged in the app, or imported from Apple Health.
+ */
+export const ACTIVE_MINUTES_FOR_WORKOUT = 60;
+const OURA_DAY_DIR = lifeosPath("USER", "HEALTH", "DATA", "oura");
+
+/** Medium plus high activity minutes from one Oura day file, or null when the day has no activity record. */
+export function ouraActiveMinutes(dayFile: unknown): number | null {
+  const metrics = (dayFile as { metrics?: { raw?: { daily_activity?: Array<Record<string, unknown>> } } })?.metrics;
+  const a = metrics?.raw?.daily_activity?.[0];
+  if (!a) return null;
+  const sec = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
+  return Math.floor((sec(a.high_activity_time) + sec(a.medium_activity_time)) / 60);
+}
+
+/** The workouts Oura recorded in one day file, as "<activity> <n> min" labels; empty when it recorded none. */
+export function ouraWorkouts(dayFile: unknown): string[] {
+  const items = (dayFile as { metrics?: { raw?: { workout?: unknown } } })?.metrics?.raw?.workout;
+  if (!Array.isArray(items)) return [];
+  const labels: string[] = [];
+  for (const w of items as Array<Record<string, unknown>>) {
+    const start = typeof w?.start_datetime === "string" ? Date.parse(w.start_datetime) : Number.NaN;
+    const end = typeof w?.end_datetime === "string" ? Date.parse(w.end_datetime) : Number.NaN;
+    const activity = typeof w?.activity === "string" && w.activity !== "" ? w.activity : "workout";
+    labels.push(Number.isFinite(start) && Number.isFinite(end) && end > start ? `${activity} ${Math.round((end - start) / 60_000)} min` : activity);
+  }
+  return labels;
+}
+
+export type WorkoutDay = { day: string; minutes: number | null; workouts?: string[] };
+
+/** The log note for a day that earned a W reset: its recorded workouts when there are any, else its active minutes. */
+function workoutNote(d: WorkoutDay): string {
+  return d.workouts && d.workouts.length > 0 ? `oura ${d.day}: ${d.workouts.join(", ")}` : `oura ${d.day}: ${d.minutes} active minutes`;
+}
+
+/** Pure: the days that earn a W reset and have not had one from Oura yet (an `oura <day>` note marks a done day). */
+export function workoutResetsDue(days: WorkoutDay[], log: Array<{ dim: string; source: string; note?: string }>): Array<WorkoutDay & { note: string }> {
+  const done = new Set(log.filter((e) => e.dim === "W" && e.source === "oura").map((e) => (e.note ?? "").split(":")[0]));
+  return days
+    .filter((d) => ((d.workouts?.length ?? 0) > 0 || (d.minutes !== null && d.minutes >= ACTIVE_MINUTES_FOR_WORKOUT)) && !done.has(`oura ${d.day}`))
+    .map((d) => ({ ...d, note: workoutNote(d) }));
+}
+
+/** Reads yesterday's and today's Oura day files and writes one W reset per qualifying day through State.ts. */
+async function resetWorkoutFromOura(now: Date): Promise<Array<WorkoutDay & { note: string }>> {
+  const { logEntry, readLog } = await import("./State");
+  const dayKeys = [dayKey(now.getTime() - 86_400_000), dayKey(now.getTime())];
+  const days = await Promise.all(dayKeys.map(async (day) => {
+    const f = Bun.file(join(OURA_DAY_DIR, `${day}.json`));
+    if (!(await f.exists())) return { day, minutes: null, workouts: [] };
+    const json = await f.json();
+    return { day, minutes: ouraActiveMinutes(json), workouts: ouraWorkouts(json) };
+  }));
+  const due = workoutResetsDue(days, readLog());
+  for (const d of due) logEntry({ dim: "W", value: null, note: d.note }, "oura");
+  return due;
+}
+
 async function runPull(args: string[]): Promise<number> {
   const ctx = await buildCtx();
   const sources = selectedSources(args);
+  const explicit = args.includes("--source");
   const state = await loadState(ctx);
   const run = async (): Promise<SourceResult[]> => {
     const settled = await Promise.allSettled(sources.map((source) => isolatedPull(source, ctx)));
@@ -343,22 +444,54 @@ async function runPull(args: string[]): Promise<number> {
   const results = await withTimeout(run(), RUN_TIMEOUT_MS, "health sync run");
   const nextState = mergeState(state, results);
 
-  await writeCurrent(ctx, results);
+  await writeCurrent(ctx, results, nextState);
   await saveState(ctx, nextState);
   await appendJsonl(HEALTHSYNC_LOG_PATH, {
-    at: isoNowLA(ctx.now),
+    at: isoNow(ctx.now),
     command: "pull",
     sources,
     results,
   });
-
-  for (const result of results) {
-    log(
-      `${result.source}: ${result.status}; records=${result.records}; ms=${result.ms}; error=${result.lastError ?? "none"}`,
-    );
+  if (results.some((r) => r.source === "oura" && r.status === "ok")) {
+    try {
+      for (const r of await resetWorkoutFromOura(ctx.now)) log(`workout freshness reset from Oura: ${r.note.slice(5)}`);
+    } catch (error) {
+      log(`workout reset from Oura skipped: ${errorMessage(error)}`); // the pull itself already succeeded
+    }
   }
 
-  return 0;
+  // public PR #2108, @pai-scaffolde: Group unconfigured providers into one skip line
+  const skipped: string[] = [];
+  for (const result of results) {
+    if (isSkipped(result)) {
+      if (explicit) log(`${result.source}: ${result.status}; ${setupReason(result)}`);
+      else skipped.push(result.source);
+    } else {
+      log(`${result.source}: ${result.status}; records=${result.records}; ms=${result.ms}; error=${result.lastError ?? "none"}`);
+    }
+  }
+
+  if (skipped.length > 0) {
+    log(`skipped (not configured): ${skipped.join(", ")}`);
+  }
+
+  return pullExitCode(results, explicit);
+}
+
+/**
+ * Exit code for a pull. A selected source that failed (including a timeout) or came back
+ * stale is a failure the scheduler must see. A skip fails only an explicitly selected pull.
+ */
+export function pullExitCode(results: readonly Pick<SourceResult, "status">[], explicit = false): number {
+  return results.some((r) => r.status === "failed" || r.status === "stale" || (explicit && isSkipped(r))) ? 1 : 0;
+}
+
+function isSkipped(result: Pick<SourceResult, "status">): boolean {
+  return result.status === "unconfigured" || result.status === "awaiting-first-export";
+}
+
+function setupReason(result: SourceResult): string {
+  return result.lastError ?? result.note ?? `run: bun LIFEOS/TOOLS/HealthSync.ts pull --source ${result.source}`;
 }
 
 function isFresh(result: SourceResult, nowMs: number): boolean {
@@ -369,7 +502,9 @@ function isFresh(result: SourceResult, nowMs: number): boolean {
   return Number.isFinite(lastSuccessMs) && nowMs - lastSuccessMs < FRESH_MS;
 }
 
-async function runStatus(): Promise<number> {
+async function runStatus(args: string[]): Promise<number> {
+  const sources = selectedSources(args);
+  const explicit = args.includes("--source");
   const ctx = await buildCtx();
   const current = await guardedJson(CURRENT_PATH);
   if (current === null) {
@@ -384,7 +519,7 @@ async function runStatus(): Promise<number> {
   }
 
   let allFresh = true;
-  for (const source of SOURCE_NAMES) {
+  for (const source of sources) {
     const rawResult = rawSources[source];
     if (typeof rawResult !== "object" || rawResult === null || Array.isArray(rawResult)) {
       log(`${source}: missing`);
@@ -393,13 +528,13 @@ async function runStatus(): Promise<number> {
     }
 
     const result = rawResult as SourceResult;
-    const notConfigured = result.status === "unconfigured" || result.status === "awaiting-first-export";
-    if (notConfigured) {
-      log(`${source}: ${result.status}; fresh=n/a (not set up — see LIFEOS/USER/HEALTH/SHORTCUT_SETUP.md)`);
+    if (isSkipped(result)) {
+      log(`${source}: ${result.status}; fresh=n/a; ${setupReason(result)}`);
+      if (explicit) allFresh = false;
       continue;
     }
     const fresh = isFresh(result, ctx.now.getTime());
-    log(`${source}: ${result.status}; fresh=${fresh ? "yes" : "no"}`);
+    log(`${source}: ${result.status}; fresh=${fresh ? "yes" : "no"}${result.lastError ? `; ${result.lastError}` : ""}`);
     allFresh = allFresh && fresh;
   }
 
@@ -458,7 +593,7 @@ function tokenNumber(obj: Record<string, unknown>, key: string): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-async function exchangeOuraCode(ctx: Ctx, code: string): Promise<TokenStore> {
+async function exchangeOuraCode(ctx: Ctx, code: string): Promise<OuraTokens> {
   const clientId = requiredEnv(ctx, "OURA_CLIENT_ID");
   const clientSecret = requiredEnv(ctx, "OURA_CLIENT_SECRET");
   const body = new URLSearchParams({
@@ -486,16 +621,31 @@ async function exchangeOuraCode(ctx: Ctx, code: string): Promise<TokenStore> {
 
   const json = await parseJsonResponse(response);
   const expiresIn = tokenNumber(json, "expires_in") ?? 86_400;
-  const tokens = await loadTokens(ctx);
-  tokens.oura = {
+  return {
     access_token: tokenString(json, "access_token"),
     refresh_token: tokenString(json, "refresh_token"),
     expires_at: Math.floor(Date.now() / 1000) + expiresIn,
   };
-  return tokens;
 }
 
-async function waitForOuraCode(): Promise<string> {
+/** A fresh, unguessable, single-use OAuth `state` value. */
+export function newOAuthState(): string {
+  return randomBytes(32).toString("hex");
+}
+
+/**
+ * Constant-time check that a callback echoed the state we issued. The caller spends the
+ * state on first success (see waitForOuraCode), so a replay is refused too.
+ */
+export function oauthStateMatches(expected: string, received: string | null): boolean {
+  if (expected === "" || received === null || received === "") return false;
+  const a = Buffer.from(expected);
+  const b = Buffer.from(received);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+async function waitForOuraCode(expectedState: string): Promise<string> {
+  let stateSpent = false;
   let server: ReturnType<typeof Bun.serve> | undefined;
   let resolveCode: (code: string) => void;
   let rejectCode: (error: Error) => void;
@@ -512,6 +662,14 @@ async function waitForOuraCode(): Promise<string> {
       if (url.pathname !== "/callback") {
         return new Response("Not found", { status: 404 });
       }
+
+      // Bind the callback to the authorization request this process started. A callback
+      // that does not echo our state (a forged hit from a web page, a replay) is refused
+      // and ignored; the listener keeps waiting, so it cannot cancel the real consent.
+      if (stateSpent || !oauthStateMatches(expectedState, url.searchParams.get("state"))) {
+        return new Response("Invalid state.", { status: 400, headers: { "Content-Type": "text/plain" } });
+      }
+      stateSpent = true;
 
       const error = url.searchParams.get("error");
       if (error !== null) {
@@ -531,7 +689,9 @@ async function waitForOuraCode(): Promise<string> {
         });
       }
 
-      resolveCode(code);
+      // Resolve after the response flushes: the finally block's force-stop
+      // otherwise cuts the connection and the browser shows a blank page.
+      setTimeout(() => resolveCode(code), 500);
       return new Response("HealthSync Oura auth complete. Return to the terminal.", {
         status: 200,
         headers: { "Content-Type": "text/plain" },
@@ -560,15 +720,23 @@ async function runAuth(args: string[]): Promise<number> {
   authUrl.searchParams.set("response_type", "code");
   authUrl.searchParams.set("client_id", clientId);
   authUrl.searchParams.set("redirect_uri", AUTH_REDIRECT_URI);
+  const state = newOAuthState();
+  authUrl.searchParams.set("state", state);
   // Valid v2 scopes only — "sleep" is not a scope; daily covers daily_* endpoints,
   // session covers sleep sessions, spo2 covers daily_spo2.
-  authUrl.searchParams.set("scope", "email personal daily heartrate workout tag session spo2");
+  authUrl.searchParams.set("scope", "email personal daily heartrate workout tag session spo2 heart_health");
 
-  log("opening Oura authorization page; credential values will not be printed");
-  await openBrowser(authUrl.toString());
-  const code = await waitForOuraCode();
-  const tokens = await exchangeOuraCode(ctx, code);
-  await saveTokens(ctx, tokens);
+  if (process.platform === "linux") {
+    // public issue #2539, @jdrolls: a headless Linux host has no `open`; print the URL. The callback listens on
+    // localhost:8474, so forward it first: ssh -L 8474:localhost:8474 <host>.
+    log(`open this URL in a browser: ${authUrl.toString()}`);
+  } else {
+    log("opening Oura authorization page; credential values will not be printed");
+    await openBrowser(authUrl.toString());
+  }
+  const code = await waitForOuraCode(state);
+  const oura = await exchangeOuraCode(ctx, code);
+  await saveTokens(ctx, { oura });
   log("Oura tokens saved");
   return 0;
 }
@@ -581,7 +749,7 @@ async function main(): Promise<number> {
     return runPull(args);
   }
   if (command === "status") {
-    return runStatus();
+    return runStatus(args);
   }
   if (command === "current") {
     return runCurrent();
@@ -589,16 +757,21 @@ async function main(): Promise<number> {
   if (command === "auth") {
     return runAuth(args);
   }
+  if (command === "backfill") {
+    return runBackfill(args);
+  }
 
   console.log(usage());
   return command === undefined ? 0 : 1;
 }
 
-main()
-  .then((code) => {
-    process.exitCode = code;
-  })
-  .catch((error) => {
-    console.error(`${PREFIX} ${errorMessage(error)}`);
-    process.exitCode = 1;
-  });
+if (import.meta.main) {
+  main()
+    .then((code) => {
+      process.exitCode = code;
+    })
+    .catch((error) => {
+      console.error(`${PREFIX} ${errorMessage(error)}`);
+      process.exitCode = 1;
+    });
+}

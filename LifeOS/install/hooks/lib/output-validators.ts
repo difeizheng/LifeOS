@@ -1,4 +1,5 @@
 /**
+ * @version 1.0.2.9
  * output-validators.ts - Validation for voice and tab title outputs
  *
  * Single source of truth for what constitutes valid/invalid output
@@ -12,25 +13,22 @@
  * Renamed from response-format.ts (v0.2.32) — old name was misleading.
  */
 
-// Conversational filler — always invalid for voice output
+// Conversational filler — always invalid for voice output. Whole words only: "thanks to the fix" is a fact, and
+// "Nothing", "Now", "Not" and "Yesterday" are not "No" or "Yes" (Relay F44, 2026-11-01).
 const GARBAGE_PATTERNS = [
-  /appreciate/i,
-  /thank/i,
-  /welcome/i,
-  /help(ing)? you/i,
-  /assist(ing)? you/i,
-  /reaching out/i,
-  /happy to/i,
-  /let me know/i,
-  /feel free/i,
+  /\bappreciate\b/i,
+  /\bthank(s| you)\b(?!\s+to\b)/i,
+  /\bwelcome\b/i,
+  /\bhelp(ing)? you\b/i,
+  /\bassist(ing)? you\b/i,
+  /\breaching out\b/i,
+  /\bhappy to\b/i,
+  /\blet me know\b/i,
+  /\bfeel free\b/i,
 ];
 
-// Conversational starters — not factual summaries
-const CONVERSATIONAL_STARTERS = [
-  /^I'm /i, /^I am /i, /^Sure[,.]?/i, /^OK[,.]?/i,
-  /^Got it[,.]?/i, /^Done\.?$/i, /^Yes[,.]?/i, /^No[,.]?/i,
-  /^Okay[,.]?/i, /^Alright[,.]?/i,
-];
+// No opening-word ban since 2026-11-30: the closer is written to be spoken, and DA_IDENTITY's own target lines open
+// "Okay, that's done" and "Yes to both", which this list swapped for a stock line (interaction-upgrade ISA ISC-3).
 
 // Single-word garbage
 const SINGLE_WORD_BLOCKLIST = new Set([
@@ -52,7 +50,6 @@ export function isValidVoiceCompletion(text: string): boolean {
   if (text.length < 40) {
     if (/\bready\b/i.test(text) || /\bhello\b/i.test(text)) return false;
   }
-  for (const p of CONVERSATIONAL_STARTERS) if (p.test(text)) return false;
   return true;
 }
 
@@ -176,6 +173,26 @@ export function getQuestionFallback(): string {
 }
 
 
+// ─── Gerund ───────────────────────────────────────────────────
+
+// A final consonant doubles only after one stressed short vowel: every one-syllable
+// CVC word (stop, scan, grab), plus the few longer verbs stressed on the last
+// syllable. Long verbs need explicit alternatives so words with similar lengths can inflect differently.
+const DOUBLE_FINAL = new Set(['debug', 'refer', 'prefer', 'begin', 'commit', 'submit', 'admit', 'omit', 'permit', 'forget', 'regret', 'upset', 'control', 'patrol', 'compel', 'unzip', 'equip', 'rerun']);
+const IRREGULAR_GERUND: Record<string, string> = { setup: 'setting up' };
+
+/** Imperative verb → gerund, lowercase: "Fix" → "fixing", "audit" → "auditing". */
+export function toGerund(verb: string): string {
+  const v = verb.toLowerCase();
+  if (IRREGULAR_GERUND[v]) return IRREGULAR_GERUND[v];
+  // Already a gerund only when what precedes "ing" could be a verb: "bring" and "string" are not.
+  if (v.endsWith('ing') && /[aeiouy]/.test(v.slice(0, -3)) && v.length > 4) return v;
+  if (v.endsWith('ie')) return v.slice(0, -2) + 'ying';
+  if (v.endsWith('e') && !/[eoy]e$/.test(v)) return v.slice(0, -1) + 'ing';
+  if (DOUBLE_FINAL.has(v) || /^[^aeiou]*[aeiou][bdfgklmnprstvz]$/.test(v)) return v + v.slice(-1) + 'ing';
+  return v + 'ing';
+}
+
 // ─── Past Tense Conversion ─────────────────────────────────────
 
 const IRREGULAR_PAST: Record<string, string> = {
@@ -183,12 +200,18 @@ const IRREGULAR_PAST: Record<string, string> = {
   making: 'Made', finding: 'Found', getting: 'Got', setting: 'Set',
   doing: 'Did', sending: 'Sent', keeping: 'Kept', putting: 'Put',
   losing: 'Lost', telling: 'Told', understanding: 'Understood',
+  rebuilding: 'Rebuilt', rewriting: 'Rewrote', rethinking: 'Rethought', thinking: 'Thought',
+  bringing: 'Brought', giving: 'Gave', seeing: 'Saw', hiding: 'Hid', redoing: 'Redid',
+  shrinking: 'Shrank', taking: 'Took', choosing: 'Chose', breaking: 'Broke', rerunning: 'Reran',
 };
 
 /**
  * Convert a gerund to past tense: "Fixing" → "Fixed", "Building" → "Built".
  */
 export function gerundToPastTense(gerund: string): string {
+  // "Setting up" → "Set up": only the first word is the verb.
+  const sp = gerund.indexOf(' ');
+  if (sp > 0) return gerundToPastTense(gerund.slice(0, sp)) + gerund.slice(sp);
   const lower = gerund.toLowerCase();
 
   // Check irregular map first

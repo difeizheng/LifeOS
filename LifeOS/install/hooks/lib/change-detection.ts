@@ -1,4 +1,5 @@
 /**
+ * @version 1.0.7.14
  * change-detection.ts - Utilities for detecting LifeOS system changes
  *
  * Parses transcripts for file modification tool_use blocks and categorizes
@@ -6,8 +7,9 @@
  */
 
 import { readFileSync, existsSync } from 'fs';
-import { join, relative, basename } from 'path';
+import { join, basename, type PlatformPath } from 'path';
 import { getLifeosDir, getClaudeDir } from './paths';
+import { isWithin, nativePath, rootRelativeKey } from './portable-path';
 
 // ============================================================================
 // Types
@@ -24,7 +26,7 @@ export interface FileChange {
 export type ChangeCategory =
   | 'skill'
   | 'hook'
-  | 'workflow'
+  | 'intent'
   | 'config'
   | 'core-system'
   | 'memory-system'
@@ -37,7 +39,8 @@ export type ChangeType =
   | 'structure_change'
   | 'doc_update'
   | 'hook_update'
-  | 'workflow_update'
+  | 'intent_update'
+  | 'workflow_update' // name before 2026-10-08; old records still carry it
   | 'config_update'
   | 'tool_update'
   | 'multi_area';
@@ -73,8 +76,8 @@ const EXCLUDED_PATHS = [
 
 // High-priority paths that always warrant documentation
 const HIGH_PRIORITY_PATHS = [
-  'PAI/',
-  'PAISYSTEMARCHITECTURE.md',
+  'LIFEOS/',
+  'LifeosSystemArchitecture.md',
   'SKILLSYSTEM.md',
   'MEMORYSYSTEM.md',
   'THEHOOKSYSTEM.md',
@@ -85,7 +88,7 @@ const HIGH_PRIORITY_PATHS = [
 
 // Philosophical/architectural patterns in paths
 const PHILOSOPHICAL_PATTERNS = [
-  /PAI\//i,
+  /LIFEOS\//i,
   /ARCHITECTURE/i,
   /PRINCIPLES/i,
   /FOUNDING/i,
@@ -95,7 +98,7 @@ const PHILOSOPHICAL_PATTERNS = [
 // Structural change patterns
 const STRUCTURAL_PATTERNS = [
   /\/SKILL\.md$/i,           // Skill definitions
-  /\/Workflows\//i,          // Workflow routing
+  /\/Intents\//i,         // Intent routing
   /settings\.json$/i,        // Configuration
   /frontmatter/i,            // Metadata changes
 ];
@@ -186,12 +189,13 @@ export function parseToolUseBlocks(transcriptPath: string): FileChange[] {
  * changes (public issue #1797, @Steffen025).
  */
 function isUnderDir(p: string, root: string): boolean {
-  return p === root || p.startsWith(root + '/');
+  // isWithin, not `root + '/'`, which matched no Windows path (public PR #2573, @JuckZ).
+  return isWithin(p, root);
 }
 
 function normalizeToRelativePath(absolutePath: string): string {
   if (isUnderDir(absolutePath, LIFEOS_DIR)) {
-    return relative(LIFEOS_DIR, absolutePath);
+    return rootRelativeKey(LIFEOS_DIR, absolutePath) ?? absolutePath;
   }
   return absolutePath;
 }
@@ -200,12 +204,13 @@ function normalizeToRelativePath(absolutePath: string): string {
  * Create a FileChange object with categorization.
  */
 function createFileChange(tool: 'Write' | 'Edit', path: string): FileChange {
+  const slashPath = path.split(nativePath.sep).join('/');
   return {
     tool,
     path,
     category: categorizeChange(path),
-    isPhilosophical: isPhilosophicalPath(path),
-    isStructural: isStructuralPath(path),
+    isPhilosophical: isPhilosophicalPath(slashPath),
+    isStructural: isStructuralPath(slashPath),
   };
 }
 
@@ -216,7 +221,8 @@ function createFileChange(tool: 'Write' | 'Edit', path: string): FileChange {
 /**
  * Categorize a file path by its location in the LifeOS system.
  */
-export function categorizeChange(path: string): ChangeCategory | null {
+export function categorizeChange(filePath: string, paths: PlatformPath = nativePath): ChangeCategory | null {
+  const path = filePath.split(paths.sep).join('/');
   // Check exclusions first
   for (const excluded of EXCLUDED_PATHS) {
     if (path.includes(excluded)) {
@@ -230,11 +236,10 @@ export function categorizeChange(path: string): ChangeCategory | null {
   // edit. That silently emptied the `category !== null` filter in
   // isSignificantChange() and shouldDocumentChanges(), and the integrity and
   // documentation pipelines never fired for hook or skill work, which is most
-  // system work. Measured on a live transcript: 9 file changes, 6 of them
-  // hooks, all categorized null and reported "not significant".
-  const absolutePath = path.startsWith('/') ? path : join(CLAUDE_DIR, path);
+  // system work. Classify hook changes explicitly so the summary counts them.
+  const absolutePath = paths.isAbsolute(filePath) ? filePath : paths.join(CLAUDE_DIR, filePath);
   // Path-boundary test, not string prefix (public issue #1797, @Steffen025).
-  if (!isUnderDir(absolutePath, CLAUDE_DIR) && !isUnderDir(absolutePath, LIFEOS_DIR)) {
+  if (!isWithin(absolutePath, CLAUDE_DIR, paths) && !isWithin(absolutePath, LIFEOS_DIR, paths)) {
     return null;
   }
 
@@ -243,8 +248,8 @@ export function categorizeChange(path: string): ChangeCategory | null {
     // Exclude personal/private skills (prefixed with _ by convention)
     const skillMatch = path.match(/skills\/(_[^/]+)/);
     if (skillMatch) return null;
-    if (path.includes('/Workflows/')) return 'workflow';
-    if (path.match(/PAI\/(?:DOCUMENTATION\/)?(?:PAISYSTEM|THEHOOKSYSTEM|THEDELEGATION|MEMORYSYSTEM)/)) return 'core-system';
+    if (path.includes('/Intents/')) return 'intent';
+    if (path.match(/LIFEOS\/DOCUMENTATION\/(?:LifeosSystemArchitecture|Hooks\/HookSystem|Memory\/MemorySystem|Skills\/SkillSystem)/)) return 'core-system';
     return 'skill';
   }
 
@@ -271,7 +276,7 @@ function isPhilosophicalPath(path: string): boolean {
 }
 
 /**
- * Check if a path represents structural content (SKILL.md, workflows, config).
+ * Check if a path represents structural content (SKILL.md, intents, config).
  */
 function isStructuralPath(path: string): boolean {
   for (const pattern of STRUCTURAL_PATTERNS) {
@@ -305,7 +310,7 @@ export function isSignificantChange(changes: FileChange[]): boolean {
   }
 
   // Significant if any skill, hook, or core-system change
-  const importantCategories: ChangeCategory[] = ['skill', 'hook', 'core-system', 'workflow'];
+  const importantCategories: ChangeCategory[] = ['skill', 'hook', 'core-system', 'intent'];
   if (systemChanges.some(c => importantCategories.includes(c.category!))) {
     return true;
   }
@@ -318,7 +323,7 @@ export function isSignificantChange(changes: FileChange[]): boolean {
  * UPDATED: Lower thresholds for more granular, frequent documentation.
  * Philosophy: File system is cheap, more signal is valuable.
  */
-export function shouldDocumentChanges(changes: FileChange[]): boolean {
+export function shouldDocumentChanges(changes: FileChange[], paths: PlatformPath = nativePath): boolean {
   const systemChanges = changes.filter(c => c.category !== null);
 
   // No changes to document
@@ -329,8 +334,8 @@ export function shouldDocumentChanges(changes: FileChange[]): boolean {
     return true;
   }
 
-  // Document ANY skill, hook, workflow, core-system, or config change
-  const importantCategories: ChangeCategory[] = ['skill', 'hook', 'workflow', 'core-system', 'config'];
+  // Document ANY skill, hook, intent, core-system, or config change
+  const importantCategories: ChangeCategory[] = ['skill', 'hook', 'intent', 'core-system', 'config'];
   if (systemChanges.some(c => c.category && importantCategories.includes(c.category))) {
     return true;
   }
@@ -345,7 +350,7 @@ export function shouldDocumentChanges(changes: FileChange[]): boolean {
   if (newFiles.length > 0) return true;
 
   // Document any tool file changes (.ts in Tools/)
-  if (systemChanges.some(c => c.path.includes('/Tools/') && c.path.endsWith('.ts'))) {
+  if (systemChanges.some(c => c.path.split(paths.sep).join('/').includes('/Tools/') && c.path.endsWith('.ts'))) {
     return true;
   }
 
@@ -445,7 +450,7 @@ export function determineSignificance(changes: FileChange[]): SignificanceLabel 
     return 'critical';
   }
 
-  // Major: new skills/workflows, architectural decisions
+  // Major: new skills/intents, architectural decisions
   if (hasNewFiles && (hasStructural || hasPhilosophical)) {
     return 'major';
   }
@@ -495,7 +500,7 @@ export function inferChangeType(changes: FileChange[]): ChangeType {
     switch (cat) {
       case 'skill': return changes.some(c => c.isStructural) ? 'structure_change' : 'skill_update';
       case 'hook': return 'hook_update';
-      case 'workflow': return 'workflow_update';
+      case 'intent': return 'intent_update';
       case 'config': return 'config_update';
       case 'core-system': return 'structure_change';
       case 'documentation': return 'doc_update';
@@ -506,7 +511,7 @@ export function inferChangeType(changes: FileChange[]): ChangeType {
   // Two categories - pick the more significant one
   if (uniqueCategories.has('hook')) return 'hook_update';
   if (uniqueCategories.has('skill')) return 'skill_update';
-  if (uniqueCategories.has('workflow')) return 'workflow_update';
+  if (uniqueCategories.has('intent')) return 'intent_update';
   if (uniqueCategories.has('config')) return 'config_update';
 
   return 'multi_area';
@@ -515,8 +520,8 @@ export function inferChangeType(changes: FileChange[]): ChangeType {
 /**
  * Generate a descriptive 4-8 word title based on the changes.
  */
-export function generateDescriptiveTitle(changes: FileChange[]): string {
-  const paths = changes.map(c => c.path);
+export function generateDescriptiveTitle(changes: FileChange[], pathApi: PlatformPath = nativePath): string {
+  const paths = changes.map(c => c.path.split(pathApi.sep).join('/'));
 
   // Extract skill names
   const skillNames = new Set<string>();
@@ -527,11 +532,11 @@ export function generateDescriptiveTitle(changes: FileChange[]): string {
 
   // Detect file types
   const hasSkillMd = paths.some(p => p.endsWith('SKILL.md'));
-  const hasWorkflows = paths.some(p => p.includes('/Workflows/'));
+  const hasIntents = paths.some(p => p.includes('/Intents/'));
   const hasTools = paths.some(p => p.includes('/Tools/') && p.endsWith('.ts'));
   const hasHooks = paths.some(p => p.includes('hooks/'));
   const hasConfig = paths.some(p => p.endsWith('settings.json'));
-  const hasCoreSystem = paths.some(p => p.match(/PAI\/(?:DOCUMENTATION\/)?(?:PAISYSTEM|THEHOOKSYSTEM|THEDELEGATION|MEMORYSYSTEM)/));
+  const hasCoreSystem = paths.some(p => p.match(/LIFEOS\/DOCUMENTATION\/(?:LifeosSystemArchitecture|Hooks\/HookSystem|Memory\/MemorySystem|Skills\/SkillSystem)/));
   const hasCoreUser = paths.some(p => p.includes('LIFEOS/USER/'));
 
   let title = '';
@@ -541,14 +546,14 @@ export function generateDescriptiveTitle(changes: FileChange[]): string {
     const skill = [...skillNames][0];
     if (hasSkillMd) {
       title = `${skill} Skill Definition Update`;
-    } else if (hasWorkflows) {
-      const workflowNames = paths
-        .filter(p => p.includes('/Workflows/'))
+    } else if (hasIntents) {
+      const intentNames = paths
+        .filter(p => p.includes('/Intents/'))
         .map(p => basename(p, '.md'));
-      if (workflowNames.length === 1) {
-        title = `${skill} ${workflowNames[0]} Workflow Update`;
+      if (intentNames.length === 1) {
+        title = `${skill} ${intentNames[0]} Intent Update`;
       } else {
-        title = `${skill} Workflows Updated`;
+        title = `${skill} Intents Updated`;
       }
     } else if (hasTools) {
       const toolNames = paths
@@ -588,7 +593,7 @@ export function generateDescriptiveTitle(changes: FileChange[]): string {
   // Core system changes
   else if (hasCoreSystem) {
     const docNames = paths
-      .filter(p => p.match(/PAI\/(?:DOCUMENTATION\/)?(?:PAISYSTEM|THEHOOKSYSTEM|THEDELEGATION|MEMORYSYSTEM)/))
+      .filter(p => p.match(/LIFEOS\/DOCUMENTATION\/(?:LifeosSystemArchitecture|Hooks\/HookSystem|Memory\/MemorySystem|Skills\/SkillSystem)/))
       .map(p => basename(p, '.md'));
     if (docNames.length === 1) {
       title = `${docNames[0]} Documentation Updated`;

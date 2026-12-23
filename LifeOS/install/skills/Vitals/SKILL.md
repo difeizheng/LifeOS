@@ -1,86 +1,84 @@
 ---
 name: Vitals
-version: 1.0.0
-description: "macOS system performance diagnostics — see how the machine is running and what's slowing it down: CPU/GPU/memory/energy hogs, thermal throttling, memory and swap pressure, disk usage, Spotlight indexing, launchd/startup load, via a deterministic read-only CLI with known-process interpretation (kernel_task, WindowServer, mds_stores). USE WHEN mac slow, system slow, what's slowing down my mac, computer is slow, what's eating CPU, CPU usage, GPU usage, what's using the GPU, memory pressure, RAM usage, swap, runaway process, fans loud, mac running hot, thermal throttling, system health, check my mac, how's my system running, top processes, energy hogs, activity monitor, startup items, launch agents load, system taxed. NOT FOR network/wifi diagnostics, website or deployed-app health monitoring, or security scanning."
+evals:
+  manual:
+    reason: "a live performance diagnosis must be checked against the actual Mac state and the reported symptom"
+    falsifier: "the reviewer finds a reported bottleneck absent from collected evidence or a diagnosis that does not address the supplied symptom"
+metadata:
+  short-description: "Diagnose macOS CPU, GPU, memory, thermal, disk and startup pressure read-only, and clean out unused apps and leftovers behind an approved plan."
+version: 1.0.2.2
+description: "macOS performance diagnostics via a read-only CLI (CPU/GPU/memory hogs, throttling, swap, disk) and an approval-gated cleanup of unused apps and their leftovers. USE WHEN mac slow, system slow, what's slowing down my mac, computer is slow, what's eating CPU, CPU usage, GPU usage, what's using the GPU, memory pressure, RAM usage, swap, runaway process, fans loud, mac running hot, thermal throttling, system health, check my mac, how's my system running, top processes, energy hogs, activity monitor, startup items, launch agents load, system taxed, mac cleanup, clean up my mac, unused apps, apps I never use, uninstall leftovers, remove an app completely, junk in privacy permissions, stale login items. NOT FOR network/wifi, deployed-app health, or security scanning."
 ---
 
 # Vitals
 
-Read-only macOS performance inspection: a deterministic CLI gathers the numbers, `Interpretation.md` turns them into a diagnosis instead of a data dump.
+macOS health in two parts. Performance inspection is read-only: a deterministic CLI gathers the numbers and `Interpretation.md` turns them into a diagnosis instead of a data dump. Cleanup finds what the Mac no longer uses and removes it behind a plan the operator approves.
 
-## Customization
+`Tools/Vitals.ts` is read-only by contract: it never kills, renices, unloads, or writes system state, and the diagnosis intents only recommend. `Tools/Cleanup.ts` is the one path that changes the machine, and only for plan items the operator approved, moved to quarantine where one command restores them.
 
-**Before executing, check for user customizations at:**
-`~/.claude/LIFEOS/USER/CUSTOMIZATIONS/SKILLS/Vitals/`
+The CLI is `bun ~/.claude/skills/Vitals/Tools/Vitals.ts <subcommand>`, with subcommands `check` (fast snapshot, under 1s), `hogs` (live per-process CPU/energy, ~3s), `gpu`, `memory`, `disk`, `thermal`, `startup` and `full` (everything, ~4s), plus the flags `--json` and `--top N`. Each intent's Tool contract names the calls it uses. Cleanup's CLI is `bun ~/.claude/skills/Vitals/Tools/Cleanup.ts <audit|plan|pick|approve|apply|restore|purge>` (`Tools/Cleanup.help.md`).
 
-If this directory exists, load and apply any PREFERENCES.md, configurations, or resources found there. These override default behavior. If the directory does not exist, proceed with skill defaults.
+## Ideal State
 
-## Voice Notification
+- Every report is a diagnosis judged against `Interpretation.md`, verdict or culprit first, never a raw dump of numbers.
+- When the operator names a symptom (a stuttering mouse cursor, loud fans, a lagging app), the report says which finding explains it, or says plainly that none of the collected evidence does.
+- Normal macOS behavior that looks alarming (cache-filled memory, `kernel_task` cooling, Spotlight indexing) is named as normal, so the operator never chases a ghost.
+- Nothing on the machine changes without the operator approving that item: a diagnosis offers each remediation as a specific command or setting, and Cleanup removes only approved plan items, into quarantine.
+- The default path needs no sudo; the sudo leg runs only with the operator's consent.
 
-**When executing a workflow, do BOTH:**
+## Intent Routing
 
-1. **Send voice notification**:
-   ```bash
-   curl -s -X POST http://localhost:31337/notify \
-     -H "Content-Type: application/json" \
-     -d '{"message": "Running WORKFLOWNAME in Vitals"}' \
-     > /dev/null 2>&1 &
-   ```
+| Intent | Trigger | File |
+|--------|---------|------|
+| **HealthCheck** | "how's my system", "check my mac", "system health" | `Intents/HealthCheck.md` |
+| **FindCulprit** | "mac is slow", "what's eating CPU/GPU/memory", "fans loud" | `Intents/FindCulprit.md` |
+| **DeepDiagnosis** | "full diagnosis", "deep check", chronic/recurring slowness | `Intents/DeepDiagnosis.md` |
+| **Cleanup** | "mac cleanup", "clean up this mac", "apps I never use", "uninstall leftovers", "junk in privacy permissions" | `Intents/Cleanup.md` |
 
-2. **Output text notification**: `Running **WorkflowName** in **Vitals**...`
+| File | Read when |
+|------|-----------|
+| `Interpretation.md` | a diagnosis intent: thresholds, known-process table, diagnosis shape |
+| `Tools/Cleanup.help.md` | Cleanup: every subcommand and flag, the plan groups, what the audit does not cover |
 
-## Workflow Routing
+## Data & Config
 
-| Workflow | Trigger | File |
-|----------|---------|------|
-| **HealthCheck** | "how's my system", "check my mac", "system health" | `Workflows/HealthCheck.md` |
-| **FindCulprit** | "mac is slow", "what's eating CPU/GPU/memory", "fans loud" | `Workflows/FindCulprit.md` |
-| **DeepDiagnosis** | "full diagnosis", "deep check", chronic/recurring slowness | `Workflows/DeepDiagnosis.md` |
+User customizations at `<configRoot>/LIFEOS/USER/CUSTOMIZATIONS/SKILLS/Vitals/` (`configRoot` is `$CLAUDE_CONFIG_DIR` when set, else `~/.claude`) override the defaults when that directory exists. Cleanup reads its optional `Cleanup.json` there: a keep list, extra places to search for references to an app, a file of declared software, and focus-time sources.
 
-**Interpretation reference (load with any workflow):** `Interpretation.md` — thresholds, known-process table, diagnosis shape.
+## Gotchas
 
-## Quick Reference
-
-```bash
-bun ~/.claude/skills/Vitals/Tools/Vitals.ts check     # fast snapshot (<1s)
-bun ~/.claude/skills/Vitals/Tools/Vitals.ts hogs      # live per-process CPU/energy (~3s)
-bun ~/.claude/skills/Vitals/Tools/Vitals.ts full      # everything (~4s)
-# also: gpu · memory · disk · thermal · startup · --json · --top N
-```
-
-The tool is read-only by contract: it never kills, renices, unloads, or writes system state. Remediation is recommended to the operator, never executed by the skill.
+- **`top`'s first sample is garbage**: its CPU% is cumulative since boot. The tool runs `-l 2` and parses the second sample, so keep that even though it costs ~3s.
+- **`ps -m` does not reliably sort by memory** on modern macOS. A live probe listed a larger process below a smaller one, so the tool sorts in code; keep it that way.
+- **`top -l` truncates command names** (~16 chars) regardless of COLUMNS in logging mode. Use the PID to identify the full process (`ps -p <pid> -o comm=`).
+- **GPU via `ioreg -c IOAccelerator` works without sudo on Apple Silicon** (`Device Utilization %` in PerformanceStatistics) but is not guaranteed on every GPU. The tool degrades to an explicit unavailable-message, never a silent blank.
+- **The past is in PegWatch's log, and this tool only sees now.** "Why was it slow an hour ago" is answered from `LIFEOS/MEMORY/OBSERVABILITY/pegwatch.jsonl` (one line every five minutes: CPU, GPU, load per core, launch rate, and on a peg the cause by process family) and `bun LIFEOS/VIGIL/Vigil.ts list --source pegwatch`. A load average far above the core count with the CPU under 90% is still an overload.
+- **`pmset -g therm` may not report `CPU_Speed_Limit` on desktops**. `thermalInfo()` in `Tools/Vitals.ts` treats a missing key as not-throttled rather than erroring; no desktop reproduction is recorded.
 
 ## Examples
 
 **Example 1: Something feels slow**
 ```
 User: "My Mac is dragging, what's going on?"
-→ FindCulprit: run hogs + check + gpu
-→ Cross-reference Interpretation.md (is the hog a known background process?)
-→ Report: named culprit with two evidence classes, recommended action for approval
+→ FindCulprit intent
+→ A named culprit with two evidence classes and a recommended action awaiting approval
 ```
 
 **Example 2: Routine check**
 ```
 User: "How's my system doing?"
-→ HealthCheck: run check
-→ One-screen verdict: 🟢/🟡/🔴 per subsystem, abnormalities flagged against thresholds
+→ HealthCheck intent
+→ A one-screen 🟢/🟡/🔴 verdict with per-subsystem lines, abnormalities flagged against thresholds
+```
+
+**Example 4: Years of unused apps**
+```
+User: "Find the apps I never use and clean them out of the system."
+→ Cleanup intent
+→ An evidence-backed plan of unused apps and leftovers, nothing changed until items are approved, every removal restorable from quarantine
 ```
 
 **Example 3: Fans blasting**
 ```
 User: "Why are my fans so loud?"
-→ FindCulprit: thermal + hogs + gpu
-→ If kernel_task is the top consumer: that IS the cooling response — report the thermal cause, not the process
+→ FindCulprit intent
+→ When `kernel_task` tops the list, the report names the thermal cause behind the cooling response, not the process
 ```
-
-## Gotchas
-
-- **`top`'s first sample is garbage** — CPU% is cumulative since boot. The tool always runs `-l 2` and parses the SECOND sample; never "optimize" this away.
-- **`ps -m` does not reliably sort by memory** on modern macOS (observed mis-ordering by GB-scale RSS). The tool sorts in code; keep it that way.
-- **`kernel_task` high CPU is the thermal system working**, not a runaway process — it pins cores to force cooling. Never recommend killing it.
-- **macOS "used" memory is not a problem signal.** Free RAM is deliberately spent on cache; `kern.memorystatus_vm_pressure_level` (1 normal / 2 warning / 4 critical) and live swapouts are the real signals.
-- **`powermetrics` requires sudo and runs forever without `-n`.** It's the only accurate source of per-process energy and GPU power — keep it as the optional consent-gated leg in DeepDiagnosis.
-- **`top -l` truncates command names** (~16 chars) regardless of COLUMNS in logging mode. Use the PID to identify the full process (`ps -p <pid> -o comm=`).
-- **GPU via `ioreg -c IOAccelerator` works without sudo on Apple Silicon** (`Device Utilization %` in PerformanceStatistics) but is not guaranteed on every GPU — the tool degrades to an explicit unavailable-message, never a silent blank.
-- **`pmset -g therm` may not report `CPU_Speed_Limit` on desktops** — the tool treats a missing key as not-throttled rather than erroring.

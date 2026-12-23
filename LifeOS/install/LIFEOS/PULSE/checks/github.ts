@@ -3,7 +3,7 @@
  * GitHub PR Check — Script-type job
  *
  * Zero AI cost: GitHub API → filter new PRs/reviews → notification.
- * Monitors fabric, LifeOS, substrate, telos, SecLists.
+ * Monitors the repos named in LIFEOS_PULSE_REPOS (none by default).
  *
  * Output: summary of new activity or NO_ACTION
  */
@@ -11,10 +11,11 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { dirname, join } from "path"
 import { homedir } from "node:os";
+import { claudeDirFor } from "../../TOOLS/Paths";
 
 const HOME = process.env.HOME ?? process.env.USERPROFILE ?? homedir()
-const LEGACY_STATE_FILE = join(HOME, ".claude", "LIFEOS", "PULSE", "state", "github-seen.json")
-const STATE_FILE = join(HOME, ".claude", "LIFEOS", "PULSE", "state", "github-seen.jsonl")
+const LEGACY_STATE_FILE = join(claudeDirFor(process.env, HOME), "LIFEOS", "PULSE", "state", "github-seen.json")
+const STATE_FILE = join(claudeDirFor(process.env, HOME), "LIFEOS", "PULSE", "state", "github-seen.jsonl")
 // Repos to monitor for new issues / activity. Override via LIFEOS_PULSE_REPOS
 // env var (comma-separated "owner/name" pairs). Empty default keeps fresh
 // installs from polling repos the user hasn't opted into.
@@ -196,6 +197,8 @@ async function main() {
 if (import.meta.main) {
   main().catch((err) => {
     console.error(`github-check error: ${err}`)
-    console.log("NO_ACTION")
+    // A crash is not health: exit nonzero so Pulse counts the failure and the
+    // breaker can trip (it retries after its cooldown). public PR #2208, @pai-scaffolde
+    process.exitCode = 1
   })
 }

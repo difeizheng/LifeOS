@@ -16,40 +16,36 @@
 #      Default/working pattern. This is the new guarantee — "connected" was the
 #      old check; "target is provably not a working profile" is the contract now.
 #
-#   4. Extension present, then fresh. Absent Extension/ → hard fail (browser
-#      control cannot work without it, and the freshness check below cannot see
-#      this case: it is guarded on PINNED_FROM.txt, which is gone too). Then,
-#      graceful: compare the pinned copy's PINNED_FROM.txt against the upstream
-#      dist IF present. Mismatch → fail with re-pin remediation. Upstream absent
-#      → WARN and continue (do not hard-fail on a missing reference).
+#   4. Extension version (advisory): the pinned context reports the version of the
+#      extension Chrome actually loaded; a difference from the CLI warns, never fails.
 #
 # There is NO fallback path. A missing/stale pinned context is a hard stop with
 # remediation, never an auto-route to Default. The old "fall back to the first
 # available / Default context" behavior is DELETED and must never be re-derived.
 #
-# Every browser workflow's first step. Source from a workflow:
+# Every browser intent's first step. Source from an intent:
 #
 #   if ! bash ~/.claude/skills/Interceptor/Tools/PreflightIsolation.sh; then
 #     exit 1   # surface to operator; do NOT fall back
 #   fi
 #
 # Exit codes: 0 cleared; 2 binary missing; 3 version-parse fail; 4 version too low;
-# 5 no contexts connected; 6 pinned context not connected (UUID rot) OR pinned
-# Extension stale; 7 target is a Default/working profile (deny); 8 test-context
-# unset in preferences; 9 no pinned Extension at all.
+# 5 no contexts connected; 6 pinned context not connected (UUID rot); 7 target is a Default/working profile
+# (deny); 8 test-context unset in preferences. (9, "no pinned Extension", retired
+# 2026-11-03 with the pinned copy.)
 
 set -euo pipefail
 
 # Source per-machine USER customizations if present (Chrome profile dir name,
 # pinned context ID, working-profile deny-list). Lives outside the public skill
 # body so the skill stays generic.
-USER_PREFS="${HOME}/.claude/LIFEOS/USER/CUSTOMIZATIONS/SKILLS/Interceptor/preferences.env"
+USER_PREFS="${CLAUDE_CONFIG_DIR:-${HOME}/.claude}/LIFEOS/USER/CUSTOMIZATIONS/SKILLS/Interceptor/preferences.env"
 if [ -f "$USER_PREFS" ]; then
     # shellcheck disable=SC1090
     . "$USER_PREFS"
 fi
 
-MIN_VERSION="0.16.9"
+MIN_VERSION="0.23.16"
 
 # The pinned test context. No friendly default — an unset value is a hard stop,
 # never a fall-through to a default name that might resolve to the wrong profile.
@@ -62,8 +58,10 @@ if [ -z "$REQUIRED_CONTEXT" ]; then
 REMEDIATION:
   Set INTERCEPTOR_TEST_CONTEXT_ID in
     ~/.claude/LIFEOS/USER/CUSTOMIZATIONS/SKILLS/Interceptor/preferences.env
-  to the pinned Interceptor test context (raw UUID today; durable fix is the
-  friendly name "interceptor-test" set once in the extension popup). There is
+  to the pinned Interceptor test context (a raw UUID, or the friendly name
+  "interceptor-test" set once in the extension popup — same storage key, same
+  durability; the name can simply be re-typed after a Remove + Load Unpacked
+  wipes it — public issue #2010, @dsather). There is
   no default — running without an explicit pinned context could route a tab to
   the operator's working profile.
 EOF
@@ -81,7 +79,7 @@ if ! command -v interceptor >/dev/null 2>&1; then
 [PreflightIsolation] FAIL: interceptor not found on PATH.
 
 REMEDIATION:
-  Build and install per Workflows/Update.md, then verify with:
+  Build and install per Intents/Update.md, then verify with:
     interceptor --version
 EOF
     exit 2
@@ -98,7 +96,7 @@ if [ -z "$current_version" ]; then
 
 REMEDIATION:
   Run \`interceptor --version\` manually and confirm output shape
-  matches "interceptor X.Y.Z (sha, date)". If not, rebuild per Workflows/Update.md.
+  matches "interceptor X.Y.Z (sha, date)". If not, rebuild per Intents/Update.md.
 EOF
     exit 3
 fi
@@ -115,7 +113,7 @@ WHY THIS MATTERS:
   usually the operator's Default profile. A tab opens in the wrong window.
 
 REMEDIATION:
-  Upgrade via Workflows/Update.md, then:
+  Upgrade via Intents/Update.md, then:
     interceptor --version          # confirm >= $MIN_VERSION
 EOF
     exit 4
@@ -139,12 +137,13 @@ WHY THIS MATTERS:
 REMEDIATION (operator action — no auto-launch):
   1. Open the dedicated Interceptor test profile window.
   2. In that profile, open chrome://extensions/. If the Interceptor card is
-     missing or shows an error: Load Unpacked
-       -> ~/.claude/skills/Interceptor/Extension/
-     and accept any new permissions.
+     missing, add it from the Chrome Web Store:
+       https://chromewebstore.google.com/detail/interceptor/gomcpnagjjlhehnkoobkjgnkbleiooed
+     If it is there but off or erroring, turn it on or click its reload arrow.
   3. Click the Interceptor toolbar icon, set Context ID to the friendly name
-     "interceptor-test", Save. Friendly names survive extension reloads; raw
-     UUIDs rot on every reload (see preferences.env header).
+     "interceptor-test", Save. Name and UUID share one storage key — both
+     survive Reload, both are wiped by removing and re-adding the extension, after which the
+     name is simply re-typed (public issue #2010, @dsather).
   4. Set INTERCEPTOR_TEST_CONTEXT_ID in preferences.env to match, then re-run.
 EOF
     exit 5
@@ -183,9 +182,11 @@ REMEDIATION (UUID rot — most common):
   2. If the live UUID is the same test profile under a new value, copy it into
      preferences.env and re-run this preflight.
 
-DURABLE FIX (end UUID rot):
-  Set the friendly name "interceptor-test" in the extension popup once and pin
-  that string in preferences.env. Friendly names survive reloads; raw UUIDs do not.
+RE-PIN BY HAND (there is no auto-rebind — public issue #2010, @dsather):
+  Set the friendly name "interceptor-test" in the extension popup and pin that
+  string in preferences.env. A name and a UUID share one storage key and are
+  wiped together by Remove + Load Unpacked; the name's advantage is that you
+  can re-type it, whereas a minted UUID cannot be restored.
 EOF
     exit 6
 fi
@@ -204,13 +205,17 @@ if [ -z "$deny_hit" ] && [ -n "$WORKING_PROFILE_IDS" ]; then
     # contains spaces must still match whole. Test the whole value and both splits:
     # a superset of the comma-only parse, so this can only add a refusal.
     # public issue #1802, @catchingknives
-    _deny_raw="$(printf '%s' "$WORKING_PROFILE_IDS" | sed 's/^[ \t]*//;s/[ \t]*$//')"
+    # [[:space:]]: BSD sed reads a backslash-t inside brackets as two literal chars, so a
+    # trailing "t" was trimmed off an id and the deny-list failed open.
+    # GHSA-89c2-rpfv-mhc4, @Steffen025
+    _deny_raw="$(printf '%s' "$WORKING_PROFILE_IDS" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
     [ "$_deny_raw" = "$REQUIRED_CONTEXT" ] && deny_hit="matches working-profile deny-list entry ($_deny_raw)"
     for _sep in ',' $', \t'; do
         [ -n "$deny_hit" ] && break
         IFS="$_sep" read -ra _deny_ids <<< "$_deny_raw"
         for _id in "${_deny_ids[@]:-}"; do
-            _id="$(printf '%s' "$_id" | sed 's/^[ \t]*//;s/[ \t]*$//')"
+            # POSIX class, BSD-sed safe (GHSA-89c2-rpfv-mhc4, @Steffen025)
+            _id="$(printf '%s' "$_id" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
             [ -z "$_id" ] && continue
             if [ "$_id" = "$REQUIRED_CONTEXT" ]; then
                 deny_hit="matches working-profile deny-list entry ($_id)"
@@ -237,119 +242,58 @@ EOF
     exit 7
 fi
 
-# --- 4. Extension freshness (graceful — warn if upstream reference is absent) ---
+# --- 4. Extension version, read from the live connection ---
 
-# The extension is not always the from-source pin beside the skill. The signed
-# installer — the recommended install route — puts it under /Library/Application
-# Support and never creates a source checkout, so knowing only the pin path made
-# this gate exit 9 on such a machine and print remediation it cannot perform
-# (Pin.sh needs $INTERCEPTOR_SRC/extension/dist to copy from). Resolve from an
-# ordered candidate list instead, and hard-fail below only when none exists.
-# public issue #1802, @catchingknives
-EXT_PIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/Extension"
-EXT_DIR=""
-for _cand in "${INTERCEPTOR_EXT_DIR:-}" "$EXT_PIN_DIR" "/Library/Application Support/Interceptor/extension"; do
-    [ -n "$_cand" ] || continue
-    if [ -f "$_cand/manifest.json" ]; then
-        EXT_DIR="$_cand"
-        break
+# The extension is whatever copy Chrome has loaded: normally the Chrome Web Store
+# install (it updates itself), or an unpacked build on a development machine. Either
+# way the connected context reports its own version, so the check reads that instead
+# of a folder on disk (the old pinned Extension/ copy and Pin.sh retired 2026-11-03).
+# `contexts --verbose` row: "<id>  extension  <version>  <store|unpacked>  <ext id>  <transport>".
+ctx_row="$(interceptor contexts --verbose 2>/dev/null \
+    | awk -v want="$REQUIRED_CONTEXT" '{ gsub(/^[ \t]+/, "", $0) } $1 == want { print; exit }' || true)"
+ext_version="$(printf '%s\n' "$ctx_row" | awk '{ for (i = 2; i <= NF; i++) if ($i ~ /^[0-9]+\.[0-9]+(\.[0-9]+)?$/) { print $i; exit } }')"
+ext_source="$(printf '%s\n' "$ctx_row" | awk '{ for (i = 2; i <= NF; i++) if ($i == "store" || $i == "unpacked" || $i == "development" || $i == "policy") { print $i; exit } }')"
+
+if [ -z "$ext_version" ]; then
+    printf '[PreflightIsolation] WARN: context "%s" did not report an extension version; skipping the version check.\n' \
+        "$REQUIRED_CONTEXT" >&2
+elif [ "$ext_version" != "$current_version" ]; then
+    # Advisory only. The CLI and extension update independently, so a version gap is not proof of breakage;
+    # it is named so a failure that follows can be traced to it.
+    if [ "$(printf "%s\n%s\n" "$ext_version" "$current_version" | sort -V | head -1)" = "$current_version" ]; then
+        _fix="update the CLI (Update intent)"
+    else
+        _fix="the Web Store copy updates itself; to force it, chrome://extensions -> Developer mode -> Update"
     fi
-done
-# No candidate found: fall back to the pin so the hard-fail below names the path
-# Pin.sh writes and Load Unpacked wants.
-[ -n "$EXT_DIR" ] || EXT_DIR="$EXT_PIN_DIR"
-PINNED_FROM="$EXT_DIR/PINNED_FROM.txt"
-UPSTREAM_DIST="${INTERCEPTOR_SRC:-$HOME/Projects/interceptor}/extension/dist"
-UPSTREAM_MANIFEST="$UPSTREAM_DIST/manifest.json"
-
-# Relativize a $HOME-rooted path to ~ for display. Same helper (and same reason)
-# as Tools/Pin.sh: do NOT use ${x/#$HOME/~} — bash 5.2+ tilde-expands the
-# replacement back to an absolute path, so the substitution prints the very
-# thing it is meant to hide. bash 3.2 -> "~/...", bash 5.3 -> absolute.
-# public PR #1602, @asdf8675309
-rel_home() { case "$1" in "$HOME"/*) printf '~%s' "${1#"$HOME"}";; *) printf '%s' "$1";; esac; }
-EXT_DIR_DISP="$(rel_home "$EXT_DIR")"
-UPSTREAM_DIST_DISP="$(rel_home "$UPSTREAM_DIST")"
-PIN_SH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/Pin.sh"
-
-# 4a. Extension present at all? The freshness comparison below is guarded on
-# PINNED_FROM.txt existing, so a WHOLLY MISSING Extension/ takes the
-# warn-and-continue branch and preflight exits 0 — it detects a STALE pin but
-# never an ABSENT one. Chrome keeps an already-loaded unpacked extension alive
-# from memory after its directory disappears, so the gap stays invisible until
-# the next Chrome restart, then presents as unrelated runner/injection errors.
-# public PR #1602, @asdf8675309
-if [ ! -f "$EXT_DIR/manifest.json" ]; then
-    cat >&2 <<EOF
-[PreflightIsolation] FAIL: no Extension found. Checked \$INTERCEPTOR_EXT_DIR, the pin
-at $EXT_DIR_DISP, and the signed-install path
-/Library/Application Support/Interceptor/extension
-
-WHY THIS MATTERS:
-  Browser control needs the unpacked extension loaded from this directory. It is
-  a local pin of the built extension and is deliberately NOT shipped with the
-  skill, so anything that replaces the skill directory removes it with no
-  replacement. Chrome may still be running a copy from memory right now; that
-  copy does not survive a restart.
-
-REMEDIATION:
-  1. Re-pin:  bash "$(rel_home "$PIN_SH")"
-     (needs the built extension at $UPSTREAM_DIST_DISP; override with INTERCEPTOR_SRC)
-  2. In the test profile: chrome://extensions/ -> Load Unpacked
-       from $EXT_DIR_DISP
-  3. Re-run this preflight.
-EOF
-    exit 9
+    printf "[PreflightIsolation] WARN: extension %s (%s) differs from interceptor %s; proceeding. Fix: %s.\n" \
+        "$ext_version" "${ext_source:-unknown source}" "$current_version" "$_fix" >&2
 fi
 
-# Prefer the origin the pin was actually taken from (recorded in
-# PINNED_FROM.txt) when INTERCEPTOR_SRC is unset — the default checkout path
-# can hold a stale, unrelated tree (e.g. a leftover clone on a .pkg install),
-# and comparing the pin against it judges freshness against the wrong
-# reference. (public issue #1824, @xmasyx)
-if [ -z "${INTERCEPTOR_SRC:-}" ] && [ -f "$PINNED_FROM" ]; then
-    pinned_origin="$(grep -i '^Pinned from:' "$PINNED_FROM" | sed -E 's/^[^:]*: *//')"
-    case "$pinned_origin" in "~"*) pinned_origin="$HOME${pinned_origin#\~}";; esac
-    if [ -n "$pinned_origin" ] && [ -f "$pinned_origin/manifest.json" ]; then
-        UPSTREAM_DIST="$pinned_origin"
-        UPSTREAM_MANIFEST="$UPSTREAM_DIST/manifest.json"
-        UPSTREAM_DIST_DISP="$(rel_home "$UPSTREAM_DIST")"
-    fi
+# Chrome can pin every saved tab group, and closing its tabs leaves the group behind.
+# Disable auto-pinning to keep managed session and viewport groups off the bar.
+# The test profile's Preferences must carry "auto_pin_new_tab_groups":false. Chrome rewrites
+# that file while the profile is open, so this gate can only report; the fix is to close the
+# test profile's windows, set the key, and relaunch. Advisory: never fails the gate.
+# INTERCEPTOR_PREFLIGHT_CHROME_PREFS overrides the path (test seam).
+_chrome_prefs="${INTERCEPTOR_PREFLIGHT_CHROME_PREFS:-}"
+if [ -z "$_chrome_prefs" ] && [ -n "${INTERCEPTOR_TEST_CHROME_PROFILE:-}" ]; then
+    _chrome_prefs="${HOME}/Library/Application Support/Google/Chrome/${INTERCEPTOR_TEST_CHROME_PROFILE}/Preferences"
 fi
-
-if [ -f "$PINNED_FROM" ] && [ -f "$UPSTREAM_MANIFEST" ]; then
-    pinned_version="$(grep -i '^Manifest version:' "$PINNED_FROM" | sed -E 's/.*: *//' | tr -d ' ')"
-    upstream_version="$(grep '"version"' "$UPSTREAM_MANIFEST" | head -1 | sed -E 's/.*"version" *: *"([^"]+)".*/\1/')"
-    # "Stale" means upstream is NEWER than the pin. Plain inequality also fired
-    # when the reference tree was OLDER (the stale-checkout case above), telling
-    # the user to re-pin DOWN to an older build. (public issue #1824, @xmasyx)
-    newest="$(printf '%s\n%s\n' "$pinned_version" "$upstream_version" | sort -V | tail -1)"
-    if [ -n "$pinned_version" ] && [ -n "$upstream_version" ] && [ "$pinned_version" != "$upstream_version" ] && [ "$newest" = "$upstream_version" ]; then
-        cat >&2 <<EOF
-[PreflightIsolation] FAIL: pinned Extension (manifest $pinned_version) is stale vs upstream ($upstream_version).
-
-WHY THIS MATTERS:
-  Chrome disables unpacked extensions on every manifest bump, and a stale loaded
-  extension whose bundled screenshot-runner.js doesn't match the daemon produces
-  "screenshot-runner.js could not load" failures.
-
-REMEDIATION:
-  1. Re-pin via the Update workflow (runs Tools/Pin.sh).
-  2. In the test profile: chrome://extensions/ -> Interceptor -> Load Unpacked
-       from ~/.claude/skills/Interceptor/Extension/ (or reload if already loaded).
-  3. Re-run this preflight.
-EOF
-        exit 6
-    fi
-else
-    # Upstream dist absent (currently true on this machine) — cannot compare.
-    # Warn, do not hard-fail on a missing reference.
-    printf '[PreflightIsolation] WARN: cannot verify extension freshness ' >&2
-    printf '(upstream dist %s absent or PINNED_FROM.txt missing). Proceeding.\n' \
-        "$UPSTREAM_DIST_DISP" >&2
+if [ -n "$_chrome_prefs" ] && [ -f "$_chrome_prefs" ] && \
+   ! grep -q '"auto_pin_new_tab_groups":[[:space:]]*false' "$_chrome_prefs"; then
+    printf '[PreflightIsolation] WARN: test profile pins every new tab group to the bar ' >&2
+    printf '(auto_pin_new_tab_groups is not false in %s); dead interceptor groups will pile up. ' "$_chrome_prefs" >&2
+    printf 'Close the test windows, set it to false, relaunch.\n' >&2
 fi
 
 # --- All checks passed ---
+# Placement: the verified test context is about to be driven, so snap its window back to
+# INTERCEPTOR_TEST_WINDOW_BOUNDS if it drifted (Tools/PinTestWindow.sh; no-op when unset).
+# Advisory — a pin failure never fails the gate. Runs here, not only in EnsureTestProfile.sh,
+# because most intents call this gate directly. INTERCEPTOR_PREFLIGHT_NO_PIN=1 skips it.
+if [ -z "${INTERCEPTOR_PREFLIGHT_NO_PIN:-}" ] && [ -f "$(dirname "${BASH_SOURCE[0]}")/PinTestWindow.sh" ]; then
+    INTERCEPTOR_PIN_PREFS="$USER_PREFS" bash "$(dirname "${BASH_SOURCE[0]}")/PinTestWindow.sh" || true
+fi
 printf '[PreflightIsolation] OK — interceptor %s, pinned context "%s" connected and not denied.\n' \
     "$current_version" "$REQUIRED_CONTEXT"
 exit 0

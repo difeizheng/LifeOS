@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 /**
+ * @version 1.0.3.9
  * MemoryInsights — `memory insights` CLI for autonomic memory delta view.
  *
  * Visual-freshness ISA, F4 (ISC-30 through ISC-38).
@@ -21,11 +22,14 @@
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve as pathResolve } from "node:path";
-import { homedir } from "node:os";
 import { getDAName } from "../../hooks/lib/identity"
+import { getClaudeDir } from "./Paths"; // public issue #1665 @rogdex24, #1584 @ramazanpolat — aliased resolve sites missed by the 09-03 sweep
 
-const ROOT = pathResolve(homedir(), ".claude");
+const ROOT = getClaudeDir();
 const OBS = pathResolve(ROOT, "LIFEOS/MEMORY/OBSERVABILITY");
+const CORTEX_EVENTS = pathResolve(ROOT, "LIFEOS/MEMORY/LEDGER/cortex-events.jsonl");
+// The ledger mixes committed writes and refused attempts with other event kinds.
+// A row without a kind is a legacy memory-writes.jsonl row.
 const PRINCIPAL_MEM = pathResolve(ROOT, "LIFEOS/USER/PRINCIPAL/PRINCIPAL_MEMORY.md");
 const DA_MEM = pathResolve(ROOT, "LIFEOS/USER/DIGITAL_ASSISTANT/DA_MEMORY.md");
 
@@ -91,12 +95,12 @@ function deriveVerdict(opts: {
   failedRuns: number;
   memoryGrowth: number;
   healthOverall: string | null;
-  windowDays: number;
+  hasHistory: boolean;
 }): string {
   if (opts.healthOverall === "critical") return "unhealthy";
   if (opts.healthOverall === "warn") return "degraded";
   if (opts.reviewerRuns === 0 && opts.memoryGrowth === 0) {
-    return opts.windowDays >= 1 ? "stale" : "cold";
+    return opts.hasHistory ? "stale" : "cold";
   }
   if (opts.okRuns > 0 && opts.failedRuns === 0) return "fresh";
   if (opts.okRuns > opts.failedRuns) return "fresh-with-misses";
@@ -108,11 +112,16 @@ function main(): void {
   const now = Date.now();
   const sinceMs = now - days * 86400 * 1000;
 
-  const memoryWrites = readJsonlSince<any>(pathResolve(OBS, "memory-writes.jsonl"), sinceMs);
-  const reviewerRuns = readJsonlSince<any>(pathResolve(OBS, "reviewer-runs.jsonl"), sinceMs);
-  const proposals = readJsonlSince<any>(pathResolve(OBS, "pending-proposals.jsonl"), sinceMs);
-  const healthRows = readJsonlSince<any>(pathResolve(OBS, "memory-health.jsonl"), sinceMs);
-  const formatGate = readJsonlSince<any>(pathResolve(OBS, "format-gate.jsonl"), sinceMs);
+  const ledgerRows = readJsonlSince<any>(CORTEX_EVENTS, sinceMs);
+  const memoryWrites = ledgerRows.filter((row) => row.kind === undefined || row.kind === "memory/set");
+  const rejectedWrites = ledgerRows.filter((row) => row.kind === "memory/rejected").length;
+  const reviewerPath = pathResolve(OBS, "reviewer-runs.jsonl");
+  const proposalsPath = pathResolve(OBS, "pending-proposals.jsonl");
+  const healthPath = pathResolve(OBS, "memory-health.jsonl");
+  const reviewerRuns = readJsonlSince<any>(reviewerPath, sinceMs);
+  const proposals = readJsonlSince<any>(proposalsPath, sinceMs);
+  const healthRows = readJsonlSince<any>(healthPath, sinceMs);
+  // heartbeat-miss counter removed: nothing writes heartbeat_present, so it could never fire (public issue #2718, @drpaulobernardy)
 
   const principalGrowth = memoryWrites
     .filter((w) => (w.file || "").includes("PRINCIPAL"))
@@ -150,19 +159,17 @@ function main(): void {
   const latestHealth = healthRows[healthRows.length - 1];
   const healthOverall: string | null = latestHealth?.overall || null;
 
-  const heartbeatMisses = formatGate.filter((f) => f.heartbeat_present === false).length;
-
   const verdict = deriveVerdict({
     reviewerRuns: reviewerRuns.length,
     okRuns,
     failedRuns,
     memoryGrowth: totalMemoryGrowth,
     healthOverall,
-    windowDays: days,
+    hasHistory: [CORTEX_EVENTS, reviewerPath, proposalsPath, healthPath].some((path) => existsSync(path)),
   });
 
   // Zero-activity short-circuit (ISC-36)
-  const zeroActivity = reviewerRuns.length === 0 && memoryWrites.length === 0 && proposals.length === 0;
+  const zeroActivity = reviewerRuns.length === 0 && memoryWrites.length === 0 && rejectedWrites === 0 && proposals.length === 0;
   if (zeroActivity) {
     console.log(`memory insights — last ${days} day(s)`);
     console.log("═".repeat(60));
@@ -182,6 +189,7 @@ function main(): void {
   out.push("Memory growth:");
   out.push(`  PRINCIPAL_MEMORY.md   +${principalGrowth} entries (mtime: ${fmtClock(readMtimeMs(PRINCIPAL_MEM))})`);
   out.push(`  DA_MEMORY.md          +${daGrowth} entries (mtime: ${fmtClock(readMtimeMs(DA_MEM))})`);
+  out.push(`Rejected memory writes: ${rejectedWrites}`);
   out.push("");
 
   out.push("Knowledge / Ideas:");
@@ -219,9 +227,6 @@ function main(): void {
     out.push(`  overall   ${healthOverall}`);
     const c = latestHealth.counts || {};
     out.push(`  counts    critical=${c.critical || 0} warn=${c.warn || 0} ok=${c.ok || 0}`);
-    if (heartbeatMisses > 0) {
-      out.push(`  ⚠ heartbeat compliance misses in window: ${heartbeatMisses}`);
-    }
   } else {
     out.push("  (no health snapshot in window)");
   }

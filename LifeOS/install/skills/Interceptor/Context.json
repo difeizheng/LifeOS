@@ -1,0 +1,158 @@
+{
+  "version": 1,
+  "required": [
+    "customization",
+    "hard-prohibitions-operative-on-every-invocation",
+    "preflight-isolation-gate-mandatory",
+    "isolation-doctrine-critical-hard-rule-enforced-in-code",
+    "rendering-lifecycle-gate-the-hidden-tab-trap-mandatory-for-motion-responsive-work",
+    "background-first-contract-0-16-x",
+    "multi-context-routing-0-16-x",
+    "key-rules",
+    "common-gotchas"
+  ],
+  "sections": {
+    "customization": {
+      "file": "SKILL.md",
+      "heading": "Data & Config"
+    },
+    "how-it-works": {
+      "file": "References/CompleteGuide.md",
+      "heading": "How It Works"
+    },
+    "capabilities-overview-six-verb-trees": {
+      "file": "References/CompleteGuide.md",
+      "heading": "Capabilities Overview — Six Verb Trees"
+    },
+    "interceptor-vs-treg-vs-the-fetch-ladder-which-one-by-scale-auth": {
+      "file": "References/CompleteGuide.md",
+      "heading": "Interceptor vs treg vs the fetch ladder — which one, by scale × auth"
+    },
+    "hard-prohibitions-operative-on-every-invocation": {
+      "file": "References/CompleteGuide.md",
+      "heading": "Hard Prohibitions — Operative on Every Invocation"
+    },
+    "preflight-isolation-gate-mandatory": {
+      "file": "References/CompleteGuide.md",
+      "heading": "Preflight Isolation Gate (MANDATORY)"
+    },
+    "isolation-doctrine-critical-hard-rule-enforced-in-code": {
+      "file": "References/CompleteGuide.md",
+      "heading": "Isolation Doctrine (CRITICAL — hard rule; `--context` is yours to pass: InterceptorContextGuard was retired 2026-10-24)"
+    },
+    "rendering-lifecycle-gate-the-hidden-tab-trap-mandatory-for-motion-responsive-work": {
+      "file": "References/CompleteGuide.md",
+      "heading": "Rendering-Lifecycle Gate — the hidden-tab trap (MANDATORY for motion/responsive work)"
+    },
+    "install-modes-0-16-x": {
+      "file": "References/CompleteGuide.md",
+      "heading": "Install Modes"
+    },
+    "prerequisites": {
+      "file": "References/CompleteGuide.md",
+      "heading": "Prerequisites"
+    },
+    "background-first-contract-0-16-x": {
+      "file": "References/CompleteGuide.md",
+      "heading": "Background-First Contract"
+    },
+    "multi-context-routing-0-16-x": {
+      "file": "References/CompleteGuide.md",
+      "heading": "Multi-Context Routing"
+    },
+    "computer-use-macos-native-helper": {
+      "file": "References/CompleteGuide.md",
+      "heading": "Computer Use — macOS Native Helper"
+    },
+    "compound-commands-preferred": {
+      "file": "References/CompleteGuide.md",
+      "heading": "Compound Commands (Preferred)"
+    },
+    "command-reference-moved": {
+      "file": "References/CompleteGuide.md",
+      "heading": "Command Reference (moved)"
+    },
+    "key-rules": {
+      "file": "References/CompleteGuide.md",
+      "heading": "Key Rules"
+    },
+    "delegating-to-agents": {
+      "file": "References/CompleteGuide.md",
+      "heading": "Delegating to Agents"
+    },
+    "examples": {
+      "file": "References/CompleteGuide.md",
+      "heading": "Examples"
+    },
+    "gotchas": {
+      "file": "References/CompleteGuide.md",
+      "heading": "Gotchas"
+    },
+    "complete-guide": {
+      "file": "References/CompleteGuide.md"
+    },
+    "common-gotchas": {
+      "file": "References/CompleteGuide.md",
+      "heading": "Gotchas",
+      "bodyOnly": true
+    },
+    "intent-scrubflow": {
+      "file": "Intents/ScrubFlow.md"
+    },
+    "intent-recordflow": {
+      "file": "Intents/RecordFlow.md"
+    },
+    "intent-verifydeploy": {
+      "file": "Intents/VerifyDeploy.md"
+    },
+    "intent-launchtestprofile": {
+      "file": "Intents/LaunchTestProfile.md"
+    },
+    "intent-reproduce": {
+      "file": "Intents/Reproduce.md"
+    },
+    "intent-update": {
+      "file": "Intents/Update.md"
+    },
+    "intent-testform": {
+      "file": "Intents/TestForm.md"
+    },
+    "intent-replayflow": {
+      "file": "Intents/ReplayFlow.md"
+    },
+    "reference-updaterecovery": {
+      "file": "References/UpdateRecovery.md"
+    },
+    "linux-flatpak": {
+      "file": "References/LinuxFlatpak.md",
+      "heading": "Linux and Flatpak browser setup"
+    },
+    "reference-linuxflatpak": {
+      "file": "References/LinuxFlatpak.md"
+    },
+    "reference-vendorguides": {
+      "file": "References/VendorGuides.md"
+    }
+  },
+  "bundles": {
+    "verify": [
+      "prerequisites",
+      "compound-commands-preferred",
+      "command-reference-moved"
+    ],
+    "motion": [
+      "capabilities-overview-six-verb-trees",
+      "prerequisites",
+      "compound-commands-preferred",
+      "command-reference-moved",
+      "intent-scrubflow"
+    ],
+    "native": [
+      "computer-use-macos-native-helper",
+      "reference-vendorguides"
+    ],
+    "full": [
+      "complete-guide"
+    ]
+  }
+}

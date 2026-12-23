@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 /**
+ * @version 1.0.1.4
  * KnowledgeQuery — the `kb query` surface over the Knowledge Archive.
  *
  * This is the payoff of the kb-v3 migration: now that
@@ -36,12 +37,12 @@
  *   bun KnowledgeQuery.ts --status inbox --count
  */
 
-import { readdirSync, readFileSync, existsSync } from "node:fs";
-import { resolve as pathResolve, join as pathJoin } from "node:path";
-import { homedir } from "node:os";
+import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
 import { parseNote, slugFromPath, ALL_DIRS, type ParsedNote } from "./KnowledgeSchema";
+import { isKnowledgeDir, listNotes } from "./MigrateKnowledge";
+import { lifeosPath } from "./Paths";
 
-const KNOWLEDGE_DIR = pathResolve(homedir(), ".claude/LIFEOS/MEMORY/KNOWLEDGE");
+const KNOWLEDGE_DIR = lifeosPath("MEMORY", "KNOWLEDGE");
 const DIRS = ALL_DIRS;
 
 interface Rec {
@@ -76,7 +77,14 @@ function parseTags(parsed: ParsedNote): string[] {
 }
 
 function readRec(path: string, dir: string): Rec | null {
-  const parsed = parseNote(readFileSync(path, "utf8"));
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  let parsed: ParsedNote;
+  try {
+    if (!fstatSync(fd).isFile()) return null;
+    parsed = parseNote(readFileSync(fd, "utf8"));
+  } finally {
+    closeSync(fd);
+  }
   if (!parsed.hadFrontmatter) return null;
   const q = scalar(parsed, "quality");
   const rel = parsed.fields.find((x) => x.key === "related");
@@ -124,6 +132,9 @@ function main() {
   const relatedTo = argVal(args, "--related-to");
   const relatedType = argVal(args, "--related-type");
   const onlyDir = argVal(args, "--dir");
+  if (args.includes("--dir") && !isKnowledgeDir(onlyDir)) {
+    throw new Error(`--dir must be one of ${DIRS.join(", ")}`);
+  }
   const sortField = argVal(args, "--sort") ?? "created";
   const asc = args.includes("--asc");
   const asJson = args.includes("--json");
@@ -135,11 +146,8 @@ function main() {
   const dirs = onlyDir ? [onlyDir] : [...DIRS];
   const recs: Rec[] = [];
   for (const dir of dirs) {
-    const abs = pathJoin(KNOWLEDGE_DIR, dir);
-    if (!existsSync(abs)) continue;
-    for (const f of readdirSync(abs)) {
-      if (!f.endsWith(".md") || f.startsWith("_") || f === "README.md") continue;
-      const r = readRec(pathJoin(abs, f), dir);
+    for (const path of listNotes(dir, KNOWLEDGE_DIR)) {
+      const r = readRec(path, dir);
       if (r) recs.push(r);
     }
   }
@@ -189,4 +197,9 @@ function main() {
   console.log("");
 }
 
-main();
+if (import.meta.main) {
+  try { main(); } catch (e) {
+    console.error(`KnowledgeQuery: ${(e as Error).message}`);
+    process.exitCode = 2;
+  }
+}

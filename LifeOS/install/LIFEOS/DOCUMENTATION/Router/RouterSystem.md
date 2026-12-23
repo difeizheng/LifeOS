@@ -1,206 +1,191 @@
 ---
-last_updated: 2026-07-02
+last_updated: 2026-12-05
 last_updated_by: da
-last_reviewed: 2026-07-02
+last_reviewed: 2026-11-10
 last_reviewed_by: da
-convention: pai-freshness-v1
-version: 1.0.12
+convention: lifeos-freshness-v1
+version: 3.0.1.5
 ---
 
-> **RETIRED 2026-07-11 (hooks + thinking-system BPE pass).** TheRouter hook, the mode/tier
-> classifier, and the E1–E5 effort tiers no longer exist. Mode is gone entirely — one response
-> format, one loop (Algorithm v8.2.0); spend is discovered from the work. Model rungs live in
-> `LIFEOS/TOOLS/models.ts` (EFFORT_MODEL); dispatches that omit `model` inherit the session
-> default, and `AgentInvocation.hook.ts` only observes and logs them (the injector was removed
-> with the classifier; its last vestige, a MODEL-CHECK advisory, went 2026-07-24).
-> This document is kept as history only — nothing below is operative.
+# The Router — who runs what, on which model, at what effort
 
-# The Router
+> **The Router is a registry and a status check.** The session owns routing decisions so per-prompt routing machinery is unnecessary. The session model reads PREFERENCES § Routing and decides who runs each piece itself. What remains answers one question: which model does each agent run, and is the lineup consistent.
 
-> **The Router is the layer that decides how every prompt gets handled** — the mode, the effort tier, the stated goal, the model rung, and which agent or vendor runs the work. It runs first (classification happens the moment a prompt is submitted) and keeps deciding: each time the work dispatches an agent, the Router picks that agent's model and effort. The Algorithm is its biggest consumer, not part of it.
+The Router owns dispatch resolution: an agent is named for the model it runs, its lane resolves in one registry, the helper spawns the right vendor at the right reasoning effort, and the plugin's dispatch line shows what ran. A lineup change is a one-line registry edit that every surface follows.
 
-LifeOS has always had this behavior; it just never had a name. The pieces lived in four places — a classifier hook, a model-abstraction file, a utility-inference tool, and the Algorithm's routing doctrine — and no single doc said "this is one system." This doc names it **the Router** and draws the boundary around it.
-
-The one-line test for what belongs to the Router: **does it help decide _how_ to handle a prompt?** If yes, it's the Router. The Router's job is deciding posture — mode, tier, model, effort, agent. Executing that posture — the seven phases, reading files, verification — is the Algorithm (or a NATIVE turn).
+- **Canonical CLI:** `bun LIFEOS/ROUTER/Router.ts lanes | resolve <phrase> | status | models [--files]` · modes: `bun LIFEOS/ROUTER/Mode.ts status | on | off | toggle`
+- **Registry:** `LIFEOS/TOOLS/models.ts` (data, never policy)
+- **Policy:** PREFERENCES § Routing, the only normative statement of routing
 
 ---
 
-## Why the Router is a subsystem, not just plumbing
+## Rules
 
-Three reasons this layer earns first-class status:
+The session applies the installation's routing rules from `LIFEOS/USER/CONFIG/PREFERENCES.md` § Routing. This document describes the code and holds no rule.
 
-- **It preserves dynamic range.** The whole point is to be genuinely fast on trivial work and genuinely deep on hard work, with sharp variation between. A greeting gets a reflexive answer in milliseconds; a doctrine redesign gets seven phases, cross-vendor audits, and the top model rung. Without a deliberate router, everything drifts to a mediocre middle.
+## The pieces
 
-- **It works around a hard harness limit.** The main conversation loop's model and reasoning effort are fixed at turn start and cannot be changed mid-turn — a `UserPromptSubmit` hook can classify the task but cannot set the main loop's model. So the Router does its heavy lifting two ways: it classifies **up front** (so the turn starts in the right mode/tier), and it programs the model and effort of the **agents the work dispatches**, which _are_ settable per call. The dynamic range lives in the dispatched agents, orchestrated by the fixed main loop.
+| Piece | Where | What it does |
+|---|---|---|
+| **Registry** | `LIFEOS/TOOLS/models.ts` | The tables code imports when it must name a model: `WORK_LADDER` (level → the agents that carry dispatched work), `EFFORT_MODEL` (Claude tier per level: wrappers and the inference fallback), `CROSS_VENDOR` (every non-Anthropic lane, keyed by agent name with a lower-cased first letter), `INTELLIGENCE_AGENT` (spoken level → agent), pricing, egress classes. Data only. |
+| **Roster** | `agents/*.md` | One file per dispatchable agent, named for its model. A codex-backed agent's lane is its name (or an explicit `lane:` key); a Claude-side agent carries a tier alias in `model:` or inherits the session carrier. |
+| **Status** | `LIFEOS/ROUTER/Router.ts` | `lanes` prints every agent's runtime, lane, vendor, effort and access; `status` exits 1 when an agent resolves to no lane, a spoken level dangles, the ladder breaks its policy (the low rung is Haiku in-process at effort high; Haiku is never a codex wrapper or an `EFFORT_MODEL` level), or a setting, agent, command or skill sets effort below medium or to max, an agent file sets anything but high, or a settings file sets a standing xhigh. |
+| **Dispatch resolution** | `hooks/AgentInvocation.hook.ts`, `LIFEOS/TOOLS/HookBridge.ts codex-lanes`, the `LifeOSHooks` plugin `agent.spawn` | At the moment of an `Agent()` call the lane resolves the same way in all three places: `lane:` frontmatter wins, else the type's lower-cased name, looked up in `CROSS_VENDOR`; otherwise the Claude tier or inheritance. The plugin draws the `⑂ ROUTER` line naming the model (`hooks/lib/route-label.ts`, with a byte-identical copy in the plugin). |
+| **Helper** | `LIFEOS/TOOLS/Worker.ts <sol\|astra\|neon\|carbon>`, over `CodexProgress.ts` and `GeminiProgress.ts` | The one way a worker lane runs: resolves the lane to an ID, spawns `codex exec` (Sol, Astra) or agy on the Antigravity plan (Neon and Carbon, with Carbon builds on Orchestrator (Carbon)), with the Gemini CLI on the key as the fallback only where Router R450 allows the key (never for a lost sign-in), at the stated effort and sandbox, and writes the same result files for each, so `wait` and `check-handback` read every lane alike. `--host <fleet machine|auto>` runs a codex lane on a fleet machine while its files and record stay here (`Fleet/FleetSystem.md` § How a worker lane runs remotely). Agent files name lanes, never IDs. |
+| **Codex-side router** | none | The Codex ModelRouter was removed 2026-10-16: Codex runs no model router and picks its own agents and effort. |
+| **Eval routing** | `LIFEOS/ROUTER/EvalRoute.ts` | Which model an eval uses. The model under test is the carrier on the anthropic vendor with no fallback, and a trial served by another tier is voided; judges ride the helper lanes in `USER/CONFIG/inference-vendor.json`. |
+| **Request shape** | `LIFEOS/ROUTER/Shape.ts`, `hooks/lib/prompt-shape.ts` | Reads the tokens in the principal's own prompt that set a request's shape (`dw`, a trailing time such as `10m`, `uc`, the `p` levels), draws one ⏱️ SHAPE line, logs ids and times to `deadlines.jsonl`, and keeps the session-shape file the statusline reads. It never starts a Workflow. |
+| **Fable budget** | `LIFEOS/ROUTER/FableBudget.ts` | How much Fable room the principal's subscriptions have (§ Fable budget). The open status gates `FableRoute.ts`. |
+| **Fable routing** | `LIFEOS/ROUTER/FableRoute.ts`, `hooks/TimeContext.hook.ts` | One fast Assay judgment per prompt (caller `fable-route`, 1.5 s, fails open): does the work earn Fable? Draws one 🟠 Fable line when the score clears the caller's threshold and the budget is open; skipped in a text-message session and for continuations, agent messages, slash commands and prompts of three words or fewer (a code pre-check, F29). |
+| **Router modes** | `LIFEOS/ROUTER/Mode.ts`, `hooks/TimeContext.hook.ts` | A second routing card the principal turns on for a while (§ Router modes): one state file every door reads, a card on every prompt, a hold on the Fable judge and the thinking lane, a statusline chip, and one Replay row per flip. |
+| **Minds on the session line** | `LIFEOS/ROUTER/Minds.ts`, `hooks/MindsRecord.hook.ts` | Which thinking skills and second minds this turn used (Router ISA F46). A `Skill` call of a thinking skill, an `Agent` call of Fable, a `Worker.ts` lane run and a `GeminiSearch.ts` Google call each note themselves in `MEMORY/STATE/session-minds/<session>.json`; the SESSION line draws them as a thinking-skills chip and one chip per model in its maker's brand colours (`✦ FirstPrinciples·Council`, `◈ NEON` `FABLE`, a running model followed by `…`, a failed or empty one by `!`), and the next typed prompt clears them. Display only: nothing reads the file to start, block or ask for a skill or a model. `Minds.ts` also holds the one list of thinking skills. |
+| **Model retro** | `LIFEOS/ROUTER/ModelRetro.ts` | Which models we liked, looking back over the transcripts and codex rollouts (the Assay skill's ModelRetro intent). |
+| **Skill-pick recount** | `LIFEOS/ROUTER/SkillPickRecount.ts` | Counts the thinking skills the main session picked without the principal naming one, per interactive turn, over a window (`bun LIFEOS/ROUTER/SkillPickRecount.ts <days> [endDate]`). Router ISA R304. |
+| **Unattended lanes** | `LIFEOS/TOOLS/AgentJob.ts`, `Inference.ts` | Scheduled jobs and helper inference run on subscriptions, never a LifeOS API key: Haiku and Sonnet on the Claude subscription, Astra through codex on the ChatGPT plan. A job's own `vendor`, `lane` and `fallback` override this. |
+| **Side lanes** | `LIFEOS/TOOLS/LocalModel.ts` (`agents/Qwen.md`, `agents/Inkling.md`) | Never a rung and never picked automatically. The local lane runs only when the principal says so (`Security/DataClassification.md`). |
+| **The fourth lab** | `LIFEOS/TOOLS/GrokQuery.ts`, `agents/Grok.md`, the Council's xAI seat | Grok reads from the brief alone: a seat on every council and a read on deep analysis where PREFERENCES § Routing places it (ISA F49). Never a rung, a build or an audit. It has no subscription path, so it is the one mind billed per call, and its run shows on the SESSION line's minds chip. |
 
-- **It has exactly two edit points for the whole model lineup.** A model entering or leaving the subscription, or moving rungs, is a one-line change. Nothing else in the system names a model for routing.
+## Asking for it by name
 
----
+| You say | What runs |
+|---|---|
+| "Max intelligence on this" | resolves through `INTELLIGENCE_AGENT` → Fable today |
+| "Deep analysis" | the session runs more of the thinking skills, and the two strongest other models read beside it, Fable and Neon today; the rule is one sentence in PREFERENCES § Routing, and no code reads the phrase |
+| "Fable, second look" | the top model, read-only |
+| "Opus, build this" | the Anthropic `opus` alias in-process |
+| "Give it to Sonnet", "Give it to Haiku" | a native in-process dispatch, `Agent({ subagent_type: "general-purpose", model: "sonnet" \| "haiku" })` |
+| "Give it to Astra", "Astra, audit" | the OpenAI Astra worker through codex; `--mode audit` is read-only. Astra is a thinking mind beside Neon and Fable on judgment work and carries the OpenAI builds, audits and exhaustive sweeps, by the install's routing preferences |
+| "Give it to Sol" | the Sol worker through codex; out of routing since 2026-12-13 (F48): it runs on {{PRINCIPAL_NAME}}'s word for Sol or a bench pin, and nothing routes to it |
+| "Give it to Neon", "Carbon, audit this" | the Google worker (`Worker.ts neon` / `carbon`: agy on the plan first, the Gemini CLI on the key when the plan cannot serve the model); `--mode audit` is read-only, and a quick question stays a grounded `GeminiSearch.ts` read. Gemini 4 Argon is retired. |
+| "Qwen, draft this", "Inkling, read this" | the local side lane, only on these words |
 
-## The boundary: Router vs Algorithm
-
-This is the spine of the whole subsystem.
-
-| | The Router | The Algorithm |
-|---|-----------|---------------|
-| **Job** | Decide the posture | Execute within it |
-| **Input** | The prompt (+ a short transcript window) | The posture + the whole corpus |
-| **Reads files?** | No — decides from the prompt | Yes — OBSERVE loads context |
-| **Output** | `{mode, tier, goal, model rung, dispatch policy}` | The deliverable + its verification |
-| **Cadence** | Classify once at prompt submit; select-model + dispatch recur per agent | The seven phases |
-
-**The boundary is functional, not file-location.** Two of the Router's stages — route-effort and dispatch — have their *policy text* physically sitting in the Algorithm doctrine file (the tier→level table, the dispatch profile). That is a documentation-location fact, not a boundary fact. Deciding which model and effort the work runs at is a posture decision; running the seven phases is execution. The doctrine file *hosts* the Router's policy, but the policy is the Router's. Draw the seam at decide-posture vs. execute, and it holds.
-
-The Router does **not** pick which context files to read — that is the Algorithm's OBSERVE phase (the LoadContext hook and skills). The Router picks model, effort, and agent. The single artifact that crosses the seam is the `additionalContext` block the classifier emits; the executor reads it and starts.
-
----
-
-## The four stages
-
-Every prompt flows through four stages, in this order. Each has a load-bearing source file; the doc's accuracy is anchored to those files. The order matters: the effort posture is decided first, and the model is a lookup against it — you cannot select a model before the level exists.
-
-### 1. Classify — `TheRouter.hook.ts` (deleted 2026-07-11)
-
-A `UserPromptSubmit` hook turns the raw prompt into a mode and (if ALGORITHM) a tier. It's a three-stage cascade, cheapest first:
-
-- **Stage A — deterministic fast-paths (0 ms).** Explicit `/e1`–`/e5` override; explicit ratings ("8/10") → MINIMAL; positive praise / acknowledgments → MINIMAL; system-injected text (task-notifications, reminders) → skip; sub-3-char prompts → MINIMAL; and a set of **hard-ALGORITHM phrase triggers** ("master plan", "fundamentally rethink", "audit the … doctrine/architecture/classifier/routing", "from scratch") that route straight to E3/E4 without a model call.
-- **Stage B — 60-second decision cache.** A SHA-256 of the normalized prompt keys a short-lived cache, so a repeated or retried prompt reuses its decision.
-- **Stage C — the classifier.** A Fable-level (`max`) model call with a rich system prompt does the real discrimination. Its single most important rule: **NATIVE vs ALGORITHM is decided by whether the ideal state is pre-articulable in one line — not by complexity, file count, or step count.** A lookup or an opinion is NATIVE (the answer is checkable at a glance); an answer that must be *constructed* by analytical synthesis against contested evidence is ALGORITHM. A short question is not NATIVE by virtue of being short.
-- **Fail-safe.** Any error path — timeout (30 s), non-zero exit, unparseable output — defaults length-tiered: ≥1500 chars → ALGORITHM E4, ≥400 → E3, else NATIVE. Under-escalation is the failure mode the system is built to prevent, so the fail-safe biases up.
-
-The classifier also runs the **goal-signal detector** (four signals: named metric+threshold, explicit outcome assertion, completion condition, structural/design directive) with a fail-closed minimum-content rule, and sets **interview eligibility** (true iff ALGORITHM at tier ≥ E3).
-
-One more branch lives here: the **remote-channel short-circuit.** When the turn is running for a remote messaging channel (the mode banner would be noise in a chat), the hook emits a channel directive that overrides the mode-template rule and asks for plain prose instead of a classification.
-
-### 2. Route the effort — the Algorithm doctrine (`LIFEOS/ALGORITHM/v{VERSION}.md`)
-
-The tier picks an effort **level** and a dispatch profile. This is policy, stated as intent — the output is a level (`max` / `high` / `medium` / `low`), never a model name:
-
-- **NATIVE** delegated work → `high`. **E1–E3** → `high`. **E4/E5** → `max`.
-- **Keystone pin** (the highest-leverage call, pinned regardless of tier): the **classifier** is pinned `max` (Fable, re-pinned 2026-07-06 — principal directive: light router decisions get maximum intelligence; it fires on every prompt but at tiny token volume, and Inference.ts degrades max→high if Fable is unreachable).
-- **Core-System Override (domain beats tier).** When the task upgrades LifeOS core itself — the Algorithm files, hooks, the system prompt, `CLAUDE.md`, skill/ISA doctrine, or the core routing tools — delegated work routes to `max` regardless of tier, because core changes have outsized blast radius.
-- **Per-Task Intelligence Routing.** A single tier flattens a mixed-difficulty run, so a Feature may carry its own `intelligence` level scored to its hardest criterion. Down-route-only (the tier curve is the fallback), producer-locked (never starve a Feature others depend on), and shadow-logged so a wrong trim is visible and revertible.
-
-### 3. Select the model — `LIFEOS/TOOLS/models.ts`
-
-The level from stage 2 resolves to a concrete model through **`EFFORT_MODEL`** — the one place the four levels bind to the lineup:
-
-| Level | Model rung | Used by |
-|-------|-----------|---------|
-| `max` | Fable | Algorithm E4/E5 + every Core-System Override task |
-| `high` | Opus | Algorithm E1–E3 + NATIVE delegated work (the ~90% rung) |
-| `medium` | Sonnet | Utility inference (summarization, classification, vision triage) |
-| `low` | Haiku | Cheap lookups |
-
-Consumers state **intent** (the level); the mapping resolves the model. Two independent edit points keep the system cohesive across model churn: `EFFORT_MODEL` (edit on a **lineup** change — a model enters/exits or moves rungs) and `CURRENT` (edit on a **version** release — a new dated ID). A change is one line; nothing outside this file names a model for routing.
-
-`models.ts` also carries the **cross-vendor pins** (inventory only, never auto-bumped to a Claude model) and the **data-classification × inference-source routing** that sets a per-route egress ceiling (see *Agent dispatch* below).
-
-`LIFEOS/TOOLS/Inference.ts` is the **utility-path application of this same stage**: it resolves a level to a model for non-agent inference — summaries, classification, and vision triage — without dispatching an agent. It is a parallel consumer of select-model, not a separate stage. **Carrier + verification (v6.29.0):** Inference-max is also the genuine `max`/Fable carrier — `--level max` spawns `claude --model claude-fable-5` and executes REAL Fable, whereas an `Agent(model:fable)` dispatch currently downgrades to Opus, so E4/E5 Fable *reasoning* routes here (the Inference-max subprocess). Inference reads the executed model back from the JSON envelope's `modelUsage` (`verifyExecutedModel`) and logs any downgrade to `MEMORY/OBSERVABILITY/model-verification.jsonl` — the Router reports what RAN, not what it requested.
-
-### 4. Dispatch the agent — the dispatch-time `model` param
-
-The resolved model is passed as the `model` parameter on `Agent({…, model})` and on Workflow `agent(prompt, {model})`. This is set **at dispatch** because static agent frontmatter can't be tier-conditional. This is the "agents at different model names for harder work" behavior — the same `general-purpose` agent runs on Haiku, Opus, or Fable depending on the rung the Router picked.
-
-Three realities to know:
-
-- **The override is not universal.** The dispatch `model` param overrides an agent's frontmatter model for agents **without** an `initialPrompt` field. An agent carrying an `initialPrompt` deterministically ignores the override and runs its frontmatter model — so never add `initialPrompt` to an agent whose model must be tier-settable.
-- **The `🤖 DISPATCH` line records intent, not execution.** Every dispatch is announced as `🤖 DISPATCH: <agent> — <level> → <model>`, resolved from a table. The only proof of the *executed* model is the agent transcript's own model field.
-- **Cross-vendor agents run their own vendor regardless of tier.** Forge (GPT-5.6 Sol, build and audit modes) exists for vendor diversity, not Claude-tier scaling, so the tier never changes its model. (The GLM open-model route reaches a non-Anthropic vendor too, but as the `OpenRouter.ts` tool + `EgressClassGuard` hook — not a persona agent; the `Gene` agent was retired 2026-07-02.)
-
----
-
-## The classifier contract
-
-The seam artifact. On every top-level prompt the classifier writes these lines into `additionalContext`; the executor reads them directly, with no regex and no model judgment:
-
-```
-MODE: MINIMAL | NATIVE | ALGORITHM
-TIER: E1 | E2 | E3 | E4 | E5          (only when MODE=ALGORITHM)
-REASON: <one sentence>
-SOURCE: classifier | fail-safe | fast-path | cache | explicit
-GOAL_SIGNAL: 1 | 2 | 3 | 4 | none
-GOAL_LITERAL: "<verbatim prompt quote>"   (when a goal is detected)
-INTERVIEW_ELIGIBLE: true | false
+```sh
+bun LIFEOS/ROUTER/Router.ts lanes                     # every agent → runtime, lane, vendor, effort, sandbox, access; then the work ladder
+bun LIFEOS/ROUTER/Router.ts resolve max intelligence  # "max intelligence" → Fable → fable (anthropic)
+bun LIFEOS/ROUTER/Router.ts status                    # exit 1 on an unresolved agent, a dangling alias, a ladder violation, or an effort out of range
+bun LIFEOS/ROUTER/Router.ts models [--files]          # every model in use across all vendors: id, upgrade path, and the files that use it
 ```
 
-(In the emitted output the first four fields — `MODE`/`TIER`/`REASON`/`SOURCE` — share one pipe-delimited line; `GOAL_SIGNAL`, `GOAL_LITERAL`, and `INTERVIEW_ELIGIBLE` each get their own line. The block above lists the fields and their value enums, not the exact line layout.)
+## Effort
 
-**Executor override hierarchy** (the primary agent applies these, in order): (1) explicit `/e1`–`/e5` in the prompt forces the tier; (2) **conversation-context override** — the classifier sees the prompt in isolation, the executor sees the thread, so it may escalate or demote when context makes the true shape clear, noting the mismatch; (3) otherwise honor the classifier verbatim. If the `MODE` line is missing entirely, the executor defaults to ALGORITHM E3 and flags it — under-escalation is the failure this exists to prevent.
+Effort is never low and never max: settings and the `effort:` key of commands and skills stay at medium, high or xhigh, and a settings file never sets a standing xhigh, because xhigh comes only from the principal asking for depth. `Router.ts status` enforces it on those standing places. Every agent runs its model at high: each `agents/*.md` sets `effort: high`, every `Worker.ts` lane and the `GeminiSearch.ts --neon` pin default to high, and `Router.ts status` fails on an agent file that sets anything else or passes a lower `--effort`.
 
+## Fable budget
+
+**Fable turns (2026-11-13, Router ISA F28).** One fast Assay judgment (`LIFEOS/ROUTER/FableRoute.ts`, run by the TimeContext prompt hook) reads every prompt while the budget is open. At or above the swap cut (0.75) the whole turn runs on Fable: the verdict goes to `MEMORY/STATE/fable-route/<session>.json`, and the LifeOSHooks `turn.step` hook rewrites that turn's main-loop model, so the carrier never has to choose. Between the line threshold and the cut the line still asks for a FableThink leg. The next unjudged turn returns to the saved carrier, and a failed swap falls back to it for the step.
+
+Fable is the top model and its weekly window runs out faster than any other, but room left unspent at the end of the week is lost, so work that earns Fable takes it whenever the budget has room. `LIFEOS/ROUTER/FableBudget.ts` reads the usage poll of the principal's own subscriptions and returns one status; `bun LIFEOS/ROUTER/FableBudget.ts` prints it with each subscription's room and pace.
+
+| Status | When |
+|---|---|
+| open | some account has at least 10% weekly Fable room and is spending Fable no faster than an even pace through its window, plus 10 points |
+| behind | open, and every on-pace account with room has used Fable more than 10 points below an even pace |
+| ahead | every account with room is past that pace |
+| low | the best weekly Fable room is under 10% |
+| unknown | no poll, or one older than 30 minutes |
+| out | no polled subscription under 99% on its 5-hour, weekly and Fable windows |
+
+When the budget is not open or behind, the work Fable would have taken goes to Opus at high, and a second look goes to Astra in audit mode.
+
+## Router modes
+
+A router mode is a second routing card the principal turns on for a while, for example when one vendor's subscription is nearly spent and another plan has room (Router ISA F40, 2026-12-01). It is advice plus two switches: it never dispatches work, blocks a tool call, changes the session's model or effort, or edits the routing preferences, and a model the principal names outranks its card.
+
+- **Defined as data.** `LIFEOS/USER/CONFIG/router-modes.json` names each mode: its label, its statusline chip and short form, why it exists, whether it holds Fable, and the lines of its card. An install with no such file has no modes, and every command says so and changes nothing.
+- **One state file.** `bun LIFEOS/ROUTER/Mode.ts on [name] --reason "<why now>" | off | toggle | status` writes or clears `MEMORY/STATE/router-mode.json`, which holds the mode as it was turned on. Every reader reads that file: a missing or malformed one is no mode. The `rv` shortcut flips the install's default mode.
+- **What reads it.** The prompt hook prints the card on every prompt, so sessions opened before the flip follow it from their next prompt. `FableRoute.ts` judges nothing and `thinkingModel()` answers the Opus side while a mode that holds Fable is on. The statusline draws the mode's chip first among the mode chips, and the state file is a wake input, so a flip shows on the next draw.
+- **Recorded.** Each flip is one row on Replay stream `router-mode` (the mode, on or off, the reason, who). `RouteLedger.markers` turns the flips in its window into `mode` markers beside the ones it computes from git, and `RouteLedger.routerMode()` gives the mode in force, so Pulse's `/router` page shows a banner while a mode is on and a dotted line at each flip.
+- **Second minds on hard work.** `RouteLedger` stores the Fable judge's score on each `route-turn` row, read from the judge's own rows in the Assay log, and a turn whose score clears the `earns_fable` threshold in the registry is hard (Router ISA R399). A second lab the session brought in while a mode is on is recorded with origin `mode`, and Neon or Carbon beside Fable is `mandated` (R400). Pulse's `/router` page shows the share of hard turns Neon or Carbon read, the share where the session chose one itself, the share of Fable turns with Neon or Carbon beside, and why each model was brought in (R401; Pulse ISA ISC-1161 and ISC-1162). In-session `GeminiSearch --neon` reads are left out on purpose, because batch sessions dominate them (Router ISA Decisions, 2026-12-02).
+
+```sh
+bun LIFEOS/ROUTER/Mode.ts status            # the mode in force, or none
+bun LIFEOS/ROUTER/Mode.ts on --reason "…"   # the default mode on, with why now
+bun LIFEOS/ROUTER/Mode.ts off               # back to the routing preferences
+bun LIFEOS/ROUTER/Mode.ts reload            # load an edited card or chip into the mode that is on, with no flip recorded
+```
+
+## Changing the lineup
+
+`models.ts` lists every model LifeOS runs, across every vendor: Claude tiers in `CURRENT`, and every other model as a `CROSS_VENDOR` lane. `Router.ts models --files` computes each model's consumers from the tree on every call (`LIFEOS/ROUTER/ModelMap.ts`), so no hand-kept list can drift.
+
+- **A new model of the same family and class:** nothing by hand. `ModelSync --daily` and `UpdateModels.ts --cross-vendor --sync` move the pin.
+- **A class change or a new vendor:** the principal's call; edit the registry lane, run `Router.ts status` and `UpdateModels.ts --check`.
+- **A new agent:** add `agents/<Model>.md` named for its model; its lane key is its name. `Router.ts status` fails until the registry has the key.
+- **Moving a rung of the ladder:** edit `WORK_LADDER`; `Router.ts status` holds it to the policy.
+- **Moving a level:** edit `INTELLIGENCE_AGENT`. Never rename an agent to satisfy an alias.
+
+## The judgment lane
+
+Assay's judgment layer (default engine Clef-omni, a caller may name its own `judge_model`; `LIFEOS/DOCUMENTATION/Assay/AssaySystem.md` § Judgment layer) owns the caller registry, thresholds, budgets and ledger. Only `FableRoute.ts` calls it from the router. The data class each caller sends is recorded here because it was first written for the router's callers.
+
+### Data class per caller
+
+Written before a caller's first call (program ISA ISC-2). Anthropic, OpenAI, Google and Cloudflare Workers AI (the engine) routes are restricted-capable under the current vendor policy; each caller still declares the narrowest data class and payload it needs. "Derived features" means a typed schema of counts, enums and scores; free text is never a feature, and no stable session, person or customer id travels beside a sentiment or satisfaction question.
+
+| caller | state sent | class | redaction | status |
+|---|---|---|---|---|
+| `rc-customer-read` | parts (≤12,000 chars) of the shipped onboarding docs, the notes' first 60 lines and `lifeos --help`, from the exported candidate | PUBLIC (shipped release text) | Assay's one redaction at the door | live, shadow (advisory, Release ISA ISC-688) |
+| `probe` | one fixed sentence | PUBLIC | none needed | live |
+| `dispatch-advisor` | the prompt text (head and tail, 2000 chars after redaction) and the last 800 chars of the previous reply | own data, permitted on the engine | `redactForEngine`; secret-value shapes are refused before fetch | retired 2026-11-10 with the learned router; no registry row |
+| `skill-router` | the same prompt text, no previous reply, with two questions: the skill index, and which of the nine thinking skills fits (or none, since 2026-09-26) | own data, permitted on the engine | `redactForEngine`; the client refuses secret-value shapes | retired 2026-10-10 (Router ISA F4); it was split from `dispatch-advisor` 2026-09-25 and no longer has a registry row or a report |
+| `codex-frontdoor` | the prompt text plus the lane rules | own data, permitted on the engine | `redactForEngine`; the client refuses secret-value shapes | retired 2026-10-16 with the Codex model router: the Codex bridge skips the dispatch advisor, so nothing calls it; no registry row |
+| `stop-advisor` | the turn's own final assistant text | own data, permitted on the engine | `redactForEngine`; the client refuses secret-value shapes | live, shadow |
+| `ideal-pursuit` | the last 800 chars of the turn's reply, only on a turn that changed an ideal-state file | own data, permitted on the engine | `redactForEngine`; the client refuses secret-value shapes | retired 2026-10-17 with IdealPursuitShadow, which was its caller. No registry row |
+| `done-check` | the last 2,500 chars of the principal's request and of a reply that claims done, the turn's tool calls as one plain line each (kind and target, never output), and one pinned ask on a per-ask call | own data, permitted on the engine | `redactForEngine` on the request, the reply, each call line and the ask before anything is cut; the client refuses secret-value shapes | Enable its Stop registration in user settings when needed. `asks_accounted` (VerificationGate's veto question) is asked by no live code |
+| `plain-lead` | the lead of the assistant's own final answer: its first line, capped at 600 characters | own data, permitted on the engine | Assay's one redaction at the door (secret shapes, emails, phone numbers); the client refuses secret-value shapes | live, shadow, record-only: `hooks/PlainLead.hook.ts` on Stop logs whether the lead is plain words and where it says the work stands; nothing is shown or blocked |
+| `eval-judge` | the assert output under test plus the rubric's anchored levels | PUBLIC | `classifyText` via `ask()`; non-PUBLIC outputs fall through to the model judge unchanged and are never sent | live, shadow since 2026-09-30 — it was the first caller allowed to act (enforce from 2026-09-21 on a measured same-run agreement, taken on the retired engine), but both its questions have been shadow since 2026-09-23, so the model judge answers; the registry keeps the 2026-09-21 record as history |
+| `eval-judge-pairwise` | the two candidate texts plus the comparison question (tournament case) | PUBLIC | as above | live, shadow — split from `eval-judge` on 2026-09-21; no rows yet |
+| `surface-rating` | one app story excerpt, stripped of source, author and current score | PUBLIC | `redactForEngine` in the app scripts | live, shadow — runs from your app's scripts; blind human labels are its ground truth |
+| `bunker-glance` | one `glance` Test Strategy row: the criterion text plus the state its question file's producer emits, or a kept case file under the ISA's own `Labels/` directory | own data, subject to the installation's routing policy | the producer runs with vendor keys stripped; `redactForEngine` on its output, and the row is refused when a credential shape is found | new questions arrive through `registerQuestion` at `defaults.provisional_threshold`, uncalibrated |
+| `bunker-extract` | one `extract` stage of an ISA `## Evals` block: the state its producer emits and the check's typed field definitions | own data, subject to the installation's routing policy | the producer runs with vendor keys stripped; `redactForEngine` on its output, and the stage is refused when a credential shape is found; the extraction client refuses secret-shaped state and field text | new checks arrive through `registerQuestion` at the default provisional threshold (Assay ISA F-extract-eval, 2026-11-28) |
+| `judge-calibration` | nothing; the row only holds the `agreement` and `kappa` floors a model-judge calibration record must clear, read by `Calibration.ts calibrationFloors()` | none sent | none needed | registry-only, budget zero; never calls the engine |
+| `lane-train` | nothing; the row held the learned router's `handoff` cut | none sent | none needed | retired 2026-11-10 with the learned router; no registry row |
+| `question-design` | synthesized cases for one designed question system (the Assay skill's CreateQuestions intent): each stage's declared state fields, capped per field by the system file | PUBLIC (authored fixtures) | `redactForEngine` in `ask()`; the client refuses secret-value shapes | live, shadow — design-time measurement only, never read by production code |
+| `deeds-commit-climb` | real public-repo commits from the deeds commit-classification climb (non-excluded repos only; the private config, user-data, backup, dotfiles and security-advisory repos are refused by the harness): the system file's declared state fields, diff redacted by deeds and capped per field | PUBLIC (public LifeOS repo) to INTERNAL (private code repos) | `redactForEngine` in `ask()`; the client refuses secret-value shapes | live, shadow — design-time measurement only, never read by production code |
+| `proof` | structured state derived from one produced artifact (OCR tokens with size, position and prominence, overlay geometry, or the text itself) plus one compiled intent check, asked as one pooled batch per output | own data, subject to the installation's routing policy | output carrying a secret or a private path, or that cannot be scanned for one, is withheld whole and the finding reads unavailable; `redactForEngine` in `ask()` | live, shadow — flags only, code-tier checks decide; principal verdicts on delivered artifacts (`Proof.ts miss` / `label`) are its ground truth |
+| `assay-pairwise` | two candidate outputs and the criterion they answer, one `choice` question (candidate / champion / same) asked twice with the order flipped | own data, subject to the installation's routing policy | `redactForEngine` in `ask()`; the client refuses secret-value shapes | live, shadow — first tier of a Tournament side-by-side; the bracket decides while shadow |
+| `calibrate-taste` | one stored text output with its judged-assert rubric and the principal's taste note appended | own data, subject to the installation's routing policy | `redactForEngine` in `ask()`; the client refuses secret-value shapes | Haiku decides until `decide()` has enough earned labels for this question. |
+| `commitment-detect` | one outbound message's text | own data, subject to the installation's routing policy | `redactForEngine` in `ask()`; the client refuses secret-value shapes | Haiku decides until `decide()` has enough earned labels for this question. |
+| `newsletter-section` | one newsletter story line (title and summary) | PUBLIC (published links) | `redactForEngine` in `ask()` | registered **shadow**. Haiku decides until there are enough earned labels for `section`. |
+| `story-rating` | one newsletter story: its title and summary, with links and the source name removed | PUBLIC (published links) | `redactForEngine` in `ask()` | registered **shadow** 2026-12-01: eight small questions whose answers code turns into the 1–100 story score on a frozen scale (Newsletter ISA F14); ranking signals only, never an act verdict; provisional until the principal's blind scores back it |
+| `thinking-train` | one real prompt and the previous reply, from the router's sampled prompt set | own data, permitted on the engine | `redactForEngine` before the call | retired 2026-11-10 with the learned router; no registry row |
+| `vigil-route` | planned: one routed Vigil event, so its route can be logged beside the deterministic severity floor's decision | own data, permitted on the engine | `redactForEngine` in `ask()`; the client refuses secret-value shapes | registered in shadow, no call site yet (Vigil ISA ISC-21); the floor decides every route |
+| `mail-label` | typed features of one message: sender class, subject shape, counts — never the body | PUBLIC by schema | schema-enforced | live, shadow; registry row pending |
+| `cli`, `image-tags` | ad-hoc `ask` from the shell; image tag candidates | PUBLIC | `redactForEngine` | ad-hoc; registry row pending |
+| PostToolUse, SubagentStop | the tool name and exit status | PUBLIC | as above | planned (ISC-12) |
+| `guard` | retired 2026-10-24 with PreToolGuard; no call site remains | n/a | n/a | retired |
+| skill and intent router, context loader, memory relevance | the prompt text; skill USE WHEN lines; memory entry titles and tags only | PUBLIC | `redactForEngine`; entry bodies never sent | planned (ISC-13..15, 25) |
+| compaction | transcript chunks | PUBLIC only after redaction; chunks naming USER paths are dropped, not sent | `redactForEngine` plus classifyText per chunk | planned (ISC-16) |
+| ISA splitting test, doc freshness | criterion text from an ISA; doc headings and referenced file names, never `LIFEOS/USER/` docs | PUBLIC | classifyText per criterion | planned (ISC-23, 24) |
+| sessions, Errata enrichment | typed features only: kinds, counts, exit codes, hook line names, scores | PUBLIC by schema (ISC-35) | schema-enforced in `ask()`; no prompt bodies | held on the agreement row (ISC-19..22) |
+| `errata-audit` | one Errata entry's complaint plus its requested/doing/response context, capped at 3000 chars, with three entry questions (`defect`, `failure_class`, `cost`); the model owns the final defect verdict and fixes are proposed per cluster; no erratum id, session id or reporter travels with it | own data, sent under the restricted-data decision; Cloudflare Workers AI is restricted-capable in `data-classification.ts` | `redactForEngine` (secret shapes, emails, phones); random per-run key, id join kept local | live, shadow |
+| `errata-triage` | one typed exchange: the prompt, the end of the reply before it, the prior ask, and the last three tool calls, with ids, session ids and home paths scrubbed, capped at 3000 chars; 11 detect and blame nouls on every exchange, 18 mode and cost nouls on composed failures | own data, same as `errata-audit` | `redactForEngine` plus the id and home-path scrub | live, shadow |
+| `errata-coverage` | Errata M7b, three state shapes, each capped at 3000 chars with ids, rule ids, session ids and home paths scrubbed: one failed exchange plus up to four candidate rule texts (a `rule_covers` noul per rule); two failed exchanges' messages and reply ends (`same_root_cause`); one written recommendation with its rule text, related Upgrade claims, the target file's head and example messages (`rec_already_done`, `rec_more_prose`, `rec_addresses`) | own data, same as `errata-audit` | `redactForEngine` plus the id and home-path scrub | live, shadow — own budget so coverage never starves `errata-triage`; cuts provisional (`calibrated: null`) |
+| `cortex-recall` | one recall candidate per call: session name, task, slug, and the passages of its ISA or transcript that best match the question, capped at 1500 chars; `--judge`/`--answer` only | own data, subject to the installation's routing policy, same as `errata-audit` | `redactForEngine` in `ask()`; no session id travels | live, shadow |
+| `isc-tier-classify` | one manual Test Strategy row at a time as the named fields `criterion`, `check` and `expected`, capped at 8000 chars; two questions in one call — a `choice` of codable / readable / taste, and a `shell-settles` noul asking whether a shell command reading no prose would settle the criterion | own data, subject to the installation's routing policy, same as `errata-audit` | `redactForEngine` before the call; no ISA path, no criterion id travels | live, shadow — `IscTierTriage.ts --estate`, which pools every unresolved row of one ISA into a single call over the same three fields (`IscTier.ts propose`, its other caller, was retired 2026-11-15); the answer is a classification nothing acts on, and a disabled engine falls back to a deterministic keyword pass. The `shell-settles` threshold is the confirmation bar for the codable option, not a per-question threshold: a codable choice the noul does not confirm is recorded as readable. PROVISIONAL (`calibrated: null`) |
+| `newsletter-subtitle` | one newsletter subtitle (the edition's published preview text) per call, with eight questions about how compelling it is; no date, edition number or outcome travels | PUBLIC (published text) | `redactForEngine` in `ask()`; the edition-number join stays local | advisory ranking only, fail-open |
+| wake gates (heartbeat, mail-monitor) | the tick's finding summary; sender class, subject | PUBLIC by schema | never a mail body | held on the agreement row (ISC-29) |
+| app customer sentiment | the app's own tenant and vendor key; per-interaction features, per-call random key | tenant data, not LifeOS PUBLIC; needs the app's data-processing terms to name the engine's vendor | app-side | held (ISC-32, 46) |
+| inbox labeling | sender domain, subject, the 9-stage rule output | PUBLIC by schema | never a body | held on the agreement row (ISC-33) |
+| `isa-thoroughness` | one ISA's full text, capped at 20,000 characters | own data, permitted on the engine | `redactState` (secret shapes, emails, phones); the client refuses secret-value shapes | live, shadow (ISA 20261029-isa-thoroughness) |
+| `route-fit` | one ISA feature's written route and its criteria | own data, permitted on the engine | `redactForEngine` in `ask()` | retired 2026-11-10 with the written-route check; no registry row |
+| `book-fit` | the reader's taste profile, book verdict rows, and titles and authors of finished and left-early audiobooks, plus one candidate book's public facts | own data, permitted on the engine | `redactForEngine` in `ask()` | live, shadow; ground truth is the later verdict on the same media row |
+
+Review the engine's data handling and retention terms before changing any held route.
 ---
 
-## The three level axes (don't conflate them)
+## History
 
-Three independent dials share the words "max" and "high." They are not one axis:
-
-1. **Model rung** — `EFFORT_MODEL` (max/high/medium/low) — *which model* an agent runs.
-2. **Reasoning effort** — the harness `--effort` knob — *how hard* a model thinks within itself. LifeOS runs this **uniformly at `high`** (principal directive 2026-07-06: only high); no LifeOS level dispatches `xhigh`/`max`, though `/effort` still exposes them to a human and the statusline shows the full scale as a reference.
-3. **Composition** — ultracode — *whether to fan* a task into a multi-agent Workflow. It rides on `high` effort and belongs to no rung.
-
-The crossover that trips people up: "max model" and "max thinking" are different dials. The single source of truth for the rung→effort crossover is `LEVEL_TO_HARNESS_EFFORT` in `models.ts`.
-
----
-
-## Agent dispatch & cross-vendor egress
-
-The Router doesn't only pick a Claude rung — it also picks the **vendor**, and each vendor route carries a data-sensitivity ceiling. The `models.ts` routing encodes a per-route ceiling (source + model + residency), most-restrictive-wins:
-
-- **RESTRICTED-capable** routes: the native Anthropic path and the OpenAI (Forge) path only.
-- A **Chinese-origin model** (e.g. GLM via the OpenRouter broker route) is capped at **INTERNAL** when pinned to a US zero-data-retention provider, and **PUBLIC** otherwise.
-- A US/allied model with US inference and a residency guarantee is capped at **CONFIDENTIAL**; everything else is **PUBLIC**. On-device is unrestricted.
-
-So "route the hard reasoning to a frontier open model" is a Router decision bounded by what class of data the prompt carries — the routing table is policy-as-data, not code.
-
----
-
-## The Router surface (the files)
-
-| File | Role in the Router |
-|------|--------------------|
-| `TheRouter.hook.ts` (deleted 2026-07-11) | **Classify.** The three-stage cascade, goal-signal detector, interview eligibility, remote-channel short-circuit, telemetry. |
-| `LIFEOS/ALGORITHM/v{VERSION}.md` | **Route the effort + dispatch policy.** Mode Classification, the tier→level table, Core-System Override, Per-Task Intelligence Routing, keystone pins. |
-| `LIFEOS/TOOLS/models.ts` | **Select the model.** `EFFORT_MODEL` four-level abstraction, `CURRENT`/`ALIAS` IDs, the three-axes reconciliation, cross-vendor pins, egress ceilings. |
-| `LIFEOS/TOOLS/Inference.ts` | **Utility select-model.** The same four levels for non-agent inference (summaries, classification, vision). |
-| `LIFEOS/LIFEOS_SYSTEM_PROMPT.md` (Mode Architecture) | **The executor contract.** How the primary agent reads the classifier lines and applies the override hierarchy. |
-| `agents/*.md` + `CROSS_VENDOR` in `models.ts` | **The dispatch targets.** The agents the resolved rung/vendor selects. |
-
----
-
-## Telemetry & observability
-
-- `MEMORY/OBSERVABILITY/effort-router.jsonl` — one line per classification (mode, tier, reason, source, goal signal, latency).
-- `MEMORY/OBSERVABILITY/intelligence-routing.jsonl` — one line per Per-Task down-route.
-- On classifying ALGORITHM, the hook pre-writes `currentMode: 'algorithm'` + `phase: 'starting'` into the work registry so the dashboard never shows the wrong mode for the first beat.
-- The statusline surfaces the gap between the live reasoning effort and the active tier's target as an amber `↑<TARGET>` nudge — the un-settable main-loop dial made visible, one `/effort` to close.
-
----
-
-## What the Router is NOT
-
-- **Not the Algorithm.** The Algorithm is its biggest consumer. The Router stops the instant the posture is decided; the Algorithm runs the phases.
-- **Not context-file selection.** Choosing what to read is OBSERVE, inside the Algorithm.
-- **Not the main-loop model switch.** The Router cannot change the running turn's model — it classifies up front and programs dispatched agents. The main loop's standing default is **Opus 4.8** (fork decision "Opus default, Fable escalation", 2026-07-06); deliberate hard sessions escalate with `/model fable` and the statusline posture nudge points back down when the hard work is done. The Router keeps ~90% of regular work on Opus via delegate dispatch and closes the inherit leak with the AgentInvocation model injector. Decision record: `models.ts` MAIN-LOOP DEFAULT block.
-- **Not the Memory system.** Memory decides what to remember; the Router decides how to handle the prompt.
-
----
-
-## Consumers
-
-The Algorithm (reads MODE/TIER, runs the tier profile), the NATIVE executor (reads the posture, runs the tight template), `Inference.ts` utility calls, the Pulse statusline and Agents view, the work-registry phase tracking, and the remote channels (via the short-circuit directive).
-
----
-
-## Release role
-
-The Router ships with LifeOS as a **documented subsystem**. This doc lives under `LIFEOS/DOCUMENTATION/`, which the public-docs sync already mirrors (with its scrub rules) and the shadow-release gates already cover — so "a component of the release system" needs no new packaging machinery. It's listed in the routing table (`CLAUDE.md`), the master architecture doc's Subsystem Architecture and Pipeline Topology, the Architecture Decisions log, and the generated `ARCHITECTURE_SUMMARY.md`, exactly like every other subsystem.
+- **2026-07-01 → 2026-07-11: the first Router.** A classifier hook picked a mode, an effort tier and a model per prompt; it was retired when modes and tiers were abolished.
+- **2026-09-09 → 2026-10-25: the second Router.** Agents were named for their models, lanes moved into one registry, and a per-prompt front door (DispatchAdvisor) picked a lane and effort with a learned model trained on real prompts. Its hook stopped running 2026-10-17 and was deleted 2026-10-25 (Router ISA F13).
+- **2026-10-26 → 2026-11-09: the written route.** Each feature's `Lane:` line was drawn, fit-checked and compared with the dispatches; Fable think legs were briefed from packets (Router ISA F16, F21).
+- **Registry-only routing.** Giving the session ownership of model choice removed the need for a separate routing pipeline. The learned heads and their trainers, the front door, the route check, the route audit and its Socrates questions, the think-leg packets, the holdout, the checker log, the brief gate, the route trail, the lane rules and the delegation meter were deleted. Routing is PREFERENCES § Routing, applied by the session model; the code keeps the registry view, the status check, eval routing, the request shape, the Fable budget and the model retro. Their manuals are in git history.
 
 ---
 
 ## Cross-references
 
-- Classifier + mode doctrine — `LIFEOS/ALGORITHM/v{VERSION}.md` (Mode Classification, Tier → Delegation Effort & Model)
-- Executor contract — `LIFEOS/LIFEOS_SYSTEM_PROMPT.md` (Mode Architecture)
-- Model abstraction — `LIFEOS/TOOLS/models.ts` (AD-4: "the four-level effort→model abstraction")
-- Utility inference — `LIFEOS/DOCUMENTATION/Tools/Tools.md`
-- Master architecture — `LIFEOS/DOCUMENTATION/LifeosSystemArchitecture.md`
+- Agents: `LIFEOS/DOCUMENTATION/Agents/AgentSystem.md`
+- Codex front door: `LIFEOS/DOCUMENTATION/Codex/CodexFrontDoor.md`
+- Width tiers: `LIFEOS/DOCUMENTATION/Workflows/WorkflowsSystem.md` § Width tiers
+- Policy: `LIFEOS/USER/CONFIG/PREFERENCES.md` § Routing and § Model selection

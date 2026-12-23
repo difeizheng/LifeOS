@@ -1,87 +1,37 @@
 # Output Format
 
-Standard format for council debate transcripts.
+The deliverable of both intents: a verdict the session writes, followed by the transcript the tool rendered. `check` writes it twice: `council.md`, the checked record, and `council.html`, the same verdict and transcript as a designed page (the answer first, a table of who chose what, each member's final position, the transcript folded round by round). The page is what a reader is handed; the Markdown file is the record. `Council.ts check --verdict` reads the bold field labels below, so they are written exactly as shown, each on its own line.
 
-## Member Names
-
-Use the name and role you gave each member in its brief. Keep those names consistent across all rounds and in the synthesis.
-
-## Full Debate Transcript
+## The verdict
 
 ```markdown
-## Council Debate: [Topic]
+## Council: [the question, in a line]
 
-**Council Members:** [Composed agent names with trait summaries]
+**Call:** [Quick only: Proceed / Reconsider / Need full debate, and why in a sentence]
 
-### Round 1: Initial Positions
+**Members:** [each member's letter and the model that ran, from the transcript]
 
-**[Agent 1 Name] ([trait summary]):**
-[Position from their specialized perspective]
+**Missing:** [only when a lab did not answer: the lab, the round, the reason]
 
-**[Agent 2 Name] ([trait summary]):**
-[Position from their specialized perspective]
+### Verdict
 
-**[Agent 3 Name] ([trait summary]):**
-[Position from their specialized perspective]
+**Recommended path:** [one path, and why it beats the alternative a member argued for]
 
-**[Agent 4 Name] ([trait summary]):**
-[Position from their specialized perspective]
+**Where they agree:** [what every member holds, and how firmly]
 
-### Round 2: Responses & Challenges
+**Where they split:** [each pair the map shows apart and what they are apart on; "Nowhere" only when the map says consensus]
 
-**[Agent 1 Name]:**
-[Responds to specific points from Round 1]
+**Strongest objection standing:** [the best argument against the recommended path that nobody answered, in its author's terms]
 
-**[Agent 2 Name]:**
-[Responds to specific points from Round 1]
-
-[...]
-
-### Round 3: Synthesis
-
-**[Agent 1 Name]:**
-[Final position, areas of agreement/disagreement]
-
-[...]
-
-### Council Synthesis
-
-**Areas of Convergence:**
-- [Points where multiple agents agreed]
-
-**Remaining Disagreements:**
-- [Points still contested]
-
-**Recommended Path:**
-[Synthesized recommendation]
-```
-
-## Quick Council Format
-
-```markdown
-## Quick Council: [Topic]
-
-### Perspectives
-
-**[Agent 1 Name] ([traits]):**
-[Brief take - 30-50 words]
-
-**[Agent 2 Name] ([traits]):**
-[Brief take]
-
-[...]
-
-### Quick Summary
-
-**Consensus:** [Do they agree? On what?]
-**Concerns:** [Red flags raised?]
-**Recommendation:** [Proceed / Reconsider / Need full debate]
+**What would change it:** [the evidence or change that would flip the verdict]
 ```
 
 ## Output Requirements
 
-- **Length:** 100-150 words per agent per round (debate), 30-50 words (quick)
-- **Tone:** Professional but direct; genuine challenges
-- **Must Include:** Specific references to other agents' points in Round 2+
-- **Must Avoid:** Generic opinions, restating initial position without engagement
-- **Member Names:** Use the names from each member's brief, consistently across rounds
+- **Agreement comes from the map.** "They agree" and "they split" are read off the transcript's Computed map, never from an impression of the prose. A single round with no options has no measured agreement, and the verdict says so.
+- **Must Include:** the members by the model that ran, and every missing lab.
+- **Must Avoid:** a recommendation that averages the positions, consensus the map does not show, and an objection softened into a caveat.
+- **Member Names:** the letter and model from the transcript, consistently; a member is never given another name.
+- **The transcript is delivered as rendered.** `check` appends it under the verdict; it is not retyped, trimmed or summarized.
+- **The verdict is written to be scanned.** The first sentence of the recommended path is the whole answer in a line, because the page shows it as its lede. A field that holds several points (the parts of the path, what every member holds, each pair that is apart) is written as one short bullet per point under its label, and the page shows them as cards. The header line is the question in under about ten words.
+- **The reader gets the page.** What is shared or opened for a person is `council.html`, never `council.md`.

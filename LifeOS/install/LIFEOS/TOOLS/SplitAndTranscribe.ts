@@ -1,17 +1,46 @@
 #!/usr/bin/env bun
 
 /**
+ * @version 1.0.5.3
  * split-and-transcribe.ts
  *
  * Helper to split large audio files and transcribe them
  */
 
 import { spawn } from "child_process";
-import { mkdirSync, rmSync, readdirSync, statSync } from "fs";
-import { join, basename, extname } from "path";
+import { chmodSync, lstatSync, mkdtempSync, rmSync, readdirSync, statSync } from "fs";
+import { tmpdir } from "os";
+import { join, extname } from "path";
+import { invariant } from "./Invariant";
+import { hasPosixModes } from "../../hooks/lib/portable-path"; // public issue #2774, @AmanzioJW
 import OpenAI from "openai";
 import { createReadStream } from "fs";
 import { writeFile } from "fs/promises";
+import { CROSS_VENDOR } from "./models";
+
+/** ISO-639-1, the form the transcription API takes for the language of the input audio. */
+const ISO_639_1 = /^[a-z]{2}$/;
+
+/**
+ * The transcription request for one file. With no language the API detects it from the audio; a language is passed
+ * only when the caller names one, so a non-English recording is never declared English (public discussion #3111).
+ */
+export function transcriptionRequest(
+  file: unknown,
+  format: string,
+  language?: string
+): { file: unknown; model: string; response_format: string; language?: string } {
+  const req: { file: unknown; model: string; response_format: string; language?: string } = {
+    file,
+    model: CROSS_VENDOR.openaiTranscribe,
+    response_format: format === "txt" ? "text" : format,
+  };
+  if (language !== undefined) {
+    if (!ISO_639_1.test(language)) throw new Error(`language must be a two-letter ISO-639-1 code (en, es, ru), got "${language}"`);
+    req.language = language;
+  }
+  return req;
+}
 
 interface ChunkInfo {
   path: string;
@@ -19,14 +48,42 @@ interface ChunkInfo {
 }
 
 /**
+ * A fresh owner-only directory for this run's chunks (S106). mkdtemp creates it exclusively under an
+ * unpredictable name, so nothing another local user planted can already be inside it.
+ */
+export function makeChunkDir(base: string = tmpdir()): string {
+  const dir = mkdtempSync(join(base, "transcript-"));
+  chmodSync(dir, 0o700);
+  // Windows stat reports no POSIX mode bits, so the owner-only check holds where modes exist (public issue #2774, @AmanzioJW).
+  if (hasPosixModes()) invariant((lstatSync(dir).mode & 0o777) === 0o700, `chunk dir ${dir} is not owner-only`);
+  return dir;
+}
+
+/**
+ * The chunks ffmpeg wrote, in order: only names the segment pattern generates (chunk_NNN<ext>), and only
+ * regular files. A symlink or other non-file under a generated name means the directory was tampered
+ * with, so the run stops rather than upload whatever it points at (S106).
+ */
+export function collectChunks(dir: string, ext: string): ChunkInfo[] {
+  const files = readdirSync(dir).filter((f) => f.startsWith("chunk_") && f.endsWith(ext) && /^\d+$/.test(f.slice("chunk_".length, f.length - ext.length)));
+  files.sort();
+  return files.map((file, index) => {
+    const path = join(dir, file);
+    if (!lstatSync(path).isFile()) throw new Error(`refusing chunk ${file}: not a regular file (symlink or special file in the chunk directory)`);
+    return { path, index: index + 1 };
+  });
+}
+
+/**
  * Split audio file into chunks using FFmpeg
  */
-async function splitAudioFile(
+export async function splitAudioFile(
   filePath: string,
-  chunkSizeMB: number = 20
+  chunkSizeMB: number = 20,
+  baseDir: string = tmpdir()
 ): Promise<{chunks: ChunkInfo[], tempDir: string}> {
-  const tempDir = `/tmp/transcript-${Date.now()}`;
-  mkdirSync(tempDir, { recursive: true });
+  const tempDir = makeChunkDir(baseDir);
+  const cleanup = () => rmSync(tempDir, { recursive: true, force: true });
 
   const ext = extname(filePath);
   const chunkPattern = join(tempDir, `chunk_%03d${ext}`);
@@ -57,29 +114,40 @@ async function splitAudioFile(
       }
     });
 
+    let settled = false;
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup(); // a failed split never leaves its chunks behind
+      reject(err);
+    };
+
     ffmpeg.on("close", (code) => {
+      if (settled) return;
       console.log(""); // New line after dots
       if (code !== 0) {
-        reject(new Error(`FFmpeg exited with code ${code}`));
+        fail(new Error(`FFmpeg exited with code ${code}`));
         return;
       }
 
-      // Get all chunk files
-      const files = readdirSync(tempDir).filter((f) =>
-        f.startsWith("chunk_")
-      );
-      files.sort();
+      let chunks: ChunkInfo[];
+      try {
+        chunks = collectChunks(tempDir, ext);
+      } catch (e) {
+        fail(e as Error);
+        return;
+      }
+      if (chunks.length === 0) {
+        fail(new Error("FFmpeg produced no chunks"));
+        return;
+      }
 
-      const chunks: ChunkInfo[] = files.map((file, index) => ({
-        path: join(tempDir, file),
-        index: index + 1,
-      }));
-
+      settled = true;
       console.log(`✓ Split into ${chunks.length} chunks`);
       resolve({ chunks, tempDir });
     });
 
-    ffmpeg.on("error", reject);
+    ffmpeg.on("error", (err) => fail(err));
   });
 }
 
@@ -89,16 +157,12 @@ async function splitAudioFile(
 async function transcribeChunk(
   chunk: ChunkInfo,
   openai: OpenAI,
-  format: string
+  format: string,
+  language?: string
 ): Promise<string> {
   const fileStream = createReadStream(chunk.path) as any;
 
-  const transcription = await openai.audio.transcriptions.create({
-    file: fileStream,
-    model: "whisper-1",
-    response_format: format === "txt" ? "text" : (format as any),
-    language: "en",
-  });
+  const transcription = await openai.audio.transcriptions.create(transcriptionRequest(fileStream, format, language) as any);
 
   return typeof transcription === "string"
     ? transcription
@@ -111,8 +175,10 @@ async function transcribeChunk(
 export async function splitAndTranscribe(
   filePath: string,
   apiKey: string,
-  format: string = "txt"
+  format: string = "txt",
+  language?: string
 ): Promise<string> {
+  transcriptionRequest(null, format, language);
   const openai = new OpenAI({ apiKey });
 
   const fileSizeMB = statSync(filePath).size / (1024 * 1024);
@@ -134,7 +200,7 @@ export async function splitAndTranscribe(
         `\nTranscribing chunk ${chunk.index}/${chunks.length} (${chunkSizeMB.toFixed(2)} MB)...`
       );
 
-      const transcript = await transcribeChunk(chunk, openai, format);
+      const transcript = await transcribeChunk(chunk, openai, format, language);
       transcripts.push(transcript);
 
       console.log(`✓ Chunk ${chunk.index} complete`);
@@ -164,11 +230,14 @@ export async function splitAndTranscribe(
 
 // CLI usage
 if (import.meta.main) {
-  const filePath = process.argv[2];
-  const format = process.argv[3] || "txt";
+  const langAt = process.argv.indexOf("--language");
+  const language = langAt > 0 ? process.argv[langAt + 1] : undefined;
+  const positional = process.argv.slice(2).filter((_, i) => langAt < 0 || (i + 2 !== langAt && i + 2 !== langAt + 1));
+  const filePath = positional[0];
+  const format = positional[1] || "txt";
 
-  if (!filePath) {
-    console.error("Usage: bun split-and-transcribe.ts <file> [format]");
+  if (!filePath || (langAt > 0 && !language)) {
+    console.error("Usage: bun SplitAndTranscribe.ts <file> [format] [--language <iso-639-1>]");
     process.exit(1);
   }
 
@@ -177,7 +246,7 @@ if (import.meta.main) {
     process.exit(1);
   }
 
-  splitAndTranscribe(filePath, process.env.OPENAI_API_KEY, format)
+  splitAndTranscribe(filePath, process.env.OPENAI_API_KEY, format, language)
     .then((transcript) => {
       console.log("\nFinal transcript:\n");
       console.log(transcript);

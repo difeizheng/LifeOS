@@ -3,8 +3,9 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
+import SampleMark from "@/components/SampleMark";
 import { useTelosData } from "../_v7/use-telos-data";
-import type { Telos } from "../_v7/data";
+import { fmtCur, type Telos } from "../_v7/data";
 
 // Per-item detail page. One static route (/telos/item) reads ?id=<ID> from the
 // query — static-export safe, no generateStaticParams needed. Reuses the same
@@ -30,13 +31,13 @@ function findItem(telos: Telos, id: string): ItemDetail | null {
   const d = telos.dimensions.find((x) => x.id === id);
   if (d)
     return {
-      kind: "理想状态",
+      kind: "Ideal State",
       id,
       title: d.label,
       facts: [
-        { k: "当前", v: String(d.cur) },
-        { k: "理想", v: String(d.ideal) },
-        { k: "速度", v: `${d.velo}/月` },
+        { k: "current", v: fmtCur(d.cur) },
+        { k: "ideal", v: String(d.ideal) },
+        ...(d.velo === null ? [] : [{ k: "velocity", v: `${d.velo}/mo` }]),
       ],
       relations: [],
     };
@@ -44,94 +45,94 @@ function findItem(telos: Telos, id: string): ItemDetail | null {
   const p = telos.problems.find((x) => x.id === id);
   if (p)
     return {
-      kind: "问题",
+      kind: "Problem",
       id,
       title: p.title,
       summary: p.summary,
       body: p.note,
-      facts: [{ k: "严重度", v: p.severity }],
-      relations: [{ label: "影响", ids: p.affects }],
+      facts: [{ k: "severity", v: p.severity }],
+      relations: [{ label: "affects", ids: p.affects }],
     };
 
   const m = telos.missions.find((x) => x.id === id);
   if (m)
     return {
-      kind: "使命",
+      kind: "Mission",
       id,
       title: m.title,
       summary: m.summary,
-      facts: [{ k: "视野", v: m.horizon }],
-      relations: [{ label: "应对", ids: m.addresses ?? [] }],
+      facts: [{ k: "horizon", v: m.horizon }],
+      relations: [{ label: "addresses", ids: m.addresses ?? [] }],
     };
 
   const g = telos.goals.find((x) => x.id === id);
   if (g)
     return {
-      kind: "目标",
+      kind: "Goal",
       id,
       title: g.title,
       summary: g.summary,
       facts: [
-        { k: "指标", v: g.kpi },
-        { k: "目标值", v: g.target },
-        { k: "进度", v: `${g.pct}%` },
+        { k: "kpi", v: g.kpi },
+        { k: "target", v: g.target },
+        { k: "progress", v: `${g.pct}%` },
       ],
       relations: [
-        { label: "维度", ids: g.dims },
-        { label: "指标", ids: g.metrics },
+        { label: "dimensions", ids: g.dims },
+        { label: "metrics", ids: g.metrics },
       ],
     };
 
   const mt = telos.metrics.find((x) => x.id === id);
   if (mt)
     return {
-      kind: "指标",
+      kind: "Metric",
       id,
       title: mt.label,
       facts: [
-        { k: "数值", v: `${mt.value}${mt.unit}` },
-        { k: "趋势", v: String(mt.trend) },
+        { k: "value", v: `${mt.value}${mt.unit}` },
+        { k: "trend", v: String(mt.trend) },
       ],
-      relations: [{ label: "服务于", ids: mt.feeds }],
+      relations: [{ label: "feeds", ids: mt.feeds }],
     };
 
   const c = telos.challenges.find((x) => x.id === id);
   if (c)
     return {
-      kind: "挑战",
+      kind: "Challenge",
       id,
       title: c.title,
       summary: c.summary,
       body: c.note,
       facts: [],
-      relations: [{ label: "阻碍", ids: c.blocks }],
+      relations: [{ label: "blocks", ids: c.blocks }],
     };
 
   const s = telos.strategies.find((x) => x.id === id);
   if (s)
     return {
-      kind: "策略",
+      kind: "Strategy",
       id,
       title: s.title,
       summary: s.summary,
       facts: [],
       relations: [
-        { label: "克服", ids: s.overcomes },
-        { label: "实施", ids: s.implements },
+        { label: "overcomes", ids: s.overcomes },
+        { label: "implements", ids: s.implements },
       ],
     };
 
   const pr = telos.projects.find((x) => x.id === id);
   if (pr)
     return {
-      kind: "项目",
+      kind: "Project",
       id,
       title: pr.title,
-      facts: [{ k: "状态", v: pr.status }],
+      facts: [{ k: "status", v: pr.status }],
       relations: [
-        { label: "策略", ids: [pr.strategy] },
-        { label: "维度", ids: pr.dims },
-        { label: "工作", ids: pr.work.map((w) => w.id) },
+        { label: "strategy", ids: [pr.strategy] },
+        { label: "dimensions", ids: pr.dims },
+        { label: "work", ids: pr.work.map((w) => w.id) },
       ],
     };
 
@@ -139,17 +140,17 @@ function findItem(telos: Telos, id: string): ItemDetail | null {
     const w = proj.work.find((x) => x.id === id);
     if (w)
       return {
-        kind: "工作",
+        kind: "Work",
         id,
         title: w.title,
         facts: [
-          { k: "状态", v: w.status },
-          { k: "预计完成", v: w.eta },
-          { k: "负责人", v: w.owner },
+          { k: "status", v: w.status },
+          { k: "eta", v: w.eta },
+          { k: "owner", v: w.owner },
         ],
         relations: [
-          { label: "策略", ids: [w.strategy] },
-          { label: "项目", ids: [proj.id] },
+          { label: "strategy", ids: [w.strategy] },
+          { label: "project", ids: [proj.id] },
         ],
       };
   }
@@ -157,45 +158,45 @@ function findItem(telos: Telos, id: string): ItemDetail | null {
   const t = telos.team.find((x) => x.id === id);
   if (t)
     return {
-      kind: "团队",
+      kind: "Team",
       id,
       title: t.name,
       body: t.note,
       facts: [
-        { k: "角色", v: t.role },
-        { k: "类型", v: t.kind },
+        { k: "role", v: t.role },
+        { k: "kind", v: t.kind },
       ],
-      relations: [{ label: "负责", ids: t.owns }],
+      relations: [{ label: "owns", ids: t.owns }],
     };
 
   const b = telos.budget.find((x) => x.id === id);
   if (b)
     return {
-      kind: "预算",
+      kind: "Budget",
       id,
       title: b.label,
       body: b.note,
       facts: [
-        { k: "类型", v: b.kind },
-        { k: "数值", v: b.value },
-        { k: "占比", v: b.of },
-        { k: "百分比", v: `${b.pct}%` },
+        { k: "kind", v: b.kind },
+        { k: "value", v: b.value },
+        { k: "of", v: b.of },
+        { k: "pct", v: `${b.pct}%` },
       ],
-      relations: [{ label: "资助", ids: b.funds }],
+      relations: [{ label: "funds", ids: b.funds }],
     };
 
   const r = telos.recommendations.find((x) => x.id === id);
   if (r)
     return {
-      kind: "建议",
+      kind: "Recommendation",
       id,
       title: r.action,
       body: r.because,
       facts: [
-        { k: "投入", v: r.effort },
-        { k: "影响", v: r.impact },
+        { k: "effort", v: r.effort },
+        { k: "impact", v: r.impact },
       ],
-      relations: [{ label: "上游", ids: r.upstream }],
+      relations: [{ label: "upstream", ids: r.upstream }],
     };
 
   return null;
@@ -209,22 +210,31 @@ function titleFor(telos: Telos, id: string): string {
 function ItemView() {
   const sp = useSearchParams();
   const id = sp.get("id") ?? "";
-  const { telos } = useTelosData();
+  const { telos, error, sample } = useTelosData();
 
   const item = telos ? findItem(telos, id) : null;
 
   return (
-    <main className="telos-item">
+    // public issue #2361, @cristbc: the layout owns the one main landmark
+    // .tv7 scopes the TELOS sheet (styles.css) to this page.
+    <div className="tv7"><div className="telos-item">
       <nav className="telos-item-nav">
         <Link href="/telos" className="telos-item-back">← TELOS</Link>
+        {sample && <SampleMark sample={sample} />}
       </nav>
 
       {!item ? (
         <div className="telos-item-empty">
           <p>
-            未找到 id 为 <span className="mono">{id || "(无)"}</span> 的 TELOS 条目。
+            {telos ? (
+              <>No TELOS item with id <span className="mono">{id || "(none)"}</span>.</>
+            ) : error ? (
+              <>TELOS could not be read right now ({error}).</>
+            ) : (
+              "Loading…"
+            )}
           </p>
-          <Link href="/telos" className="telos-item-back">返回 TELOS</Link>
+          <Link href="/telos" className="telos-item-back">Back to TELOS</Link>
         </div>
       ) : (
         <article className="telos-item-card">
@@ -271,13 +281,13 @@ function ItemView() {
           )}
         </article>
       )}
-    </main>
+    </div></div>
   );
 }
 
 export default function TelosItemPage() {
   return (
-    <Suspense fallback={<div style={{ padding: 40, color: "var(--ink-1)" }}>加载中…</div>}>
+    <Suspense fallback={<div style={{ padding: 40, color: "var(--ink-1)" }}>Loading…</div>}>
       <ItemView />
     </Suspense>
   );

@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 /**
+ * @version 1.0.1.9
  * Checkpoint.ts — inspection and PREVIEW-ONLY rollback CLI for ISC checkpoints
  *
  * Subcommands:
@@ -7,8 +8,7 @@
  *   show <slug> <isc-id>       — show commit(s) for a specific ISC across allowlist repos
  *   rollback <slug> <isc-id>   — PREVIEW: print the git reset --hard <sha> command per repo
  *
- * Rollback is preview-only by design (per feedback_no_worktree_isolation_without_consent).
- * {{PRINCIPAL_NAME}} runs the destructive op himself if he wants the rollback.
+ * Rollback prints the commands for the operator to inspect and run explicitly.
  */
 
 import { readFileSync, existsSync } from 'node:fs';
@@ -16,13 +16,14 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { parseCriteriaList } from '../../hooks/lib/isa-utils';
+import { getClaudeDir, lifeosPath } from './Paths'; // public issue #1974 @sabo961, PR #1918 @PigLardLord
 
 // Allowlist path: top of ~/.claude per spec. We only READ it (never write),
 // so the ContainmentGuard write restriction does not apply. Parser must match
 // the hook's parser exactly: skip blanks and '#' lines, expand tilde / $HOME
 // prefixes, treat the rest as absolute repo paths.
-const ALLOWLIST_PATH = join(homedir(), '.claude', 'checkpoint-repos.txt');
-const WORK_DIR = join(homedir(), '.claude', 'LIFEOS', 'MEMORY', 'WORK');
+const ALLOWLIST_PATH = join(getClaudeDir(), 'checkpoint-repos.txt');
+const WORK_DIR = lifeosPath('MEMORY', 'WORK');
 
 function expandPath(p: string): string {
   let s = p.trim();
@@ -173,10 +174,12 @@ function cmdRollback(slug: string, iscId: string) {
     console.log(`TARGET: ${hit.sha} (${hit.subject})`);
     console.log('');
     console.log('To roll back to this checkpoint, run:');
-    console.log(`  git -C ${repo} ${'reset'} --hard ${hit.sha}`);
+    const repoArg = "'" + repo.replaceAll("'", "'\\''") + "'";
+    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(hit.sha)) throw new Error("Git returned an invalid checkpoint commit ID");
+    console.log(`  git -C ${repoArg} reset --hard ${hit.sha}`);
     console.log('');
     console.log(`WARNING: this discards all commits and uncommitted changes after ${hit.sha}.`);
-    console.log(`Review with: git -C ${repo} log --oneline ${hit.sha}..HEAD`);
+    console.log(`Review with: git -C ${repoArg} log --oneline ${hit.sha}..HEAD`);
     console.log('');
   }
   if (!any) {

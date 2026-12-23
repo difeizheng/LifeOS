@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 /**
+ * @version 1.0.1.7
  * RecurrenceLedger.ts — derived failure-class ledger over the observability streams.
  *
  * PURPOSE:
@@ -17,7 +18,7 @@
  *   LEARNING/FAILURES/<month>/<capture>/sentiment.json   low-rating captures → capture:<pattern-slug>
  *
  * Patch history lives in MEMORY/LEARNING/PATCHES/registry.jsonl (appended by
- * PromoteFixture.ts when a healed class's fixture is promoted into the blocking
+ * the fixture promoter (maintainer-side) when a healed class's fixture is promoted into the blocking
  * corpus). A class with events after its patch timestamp is REOPENED — the fix
  * did not take. A patched class silent ≥90d is a TRIM candidate.
  *
@@ -32,10 +33,11 @@
 
 import * as fs from "fs";
 import * as path from "path";
-import { homedir } from "os";
+import { uniKey } from "./lib/UnicodeKey"; // public discussion #3107
+import { getLifeosDir } from "./Paths"; // public issue #1974 @sabo961, PR #1918 @PigLardLord
 
 // ── Paths (LIFEOS_DIR override mirrors the hook/test convention) ────────────
-const LIFEOS_DIR = process.env.LIFEOS_DIR ?? path.join(homedir(), ".claude", "LIFEOS");
+const LIFEOS_DIR = getLifeosDir();
 const MEMORY_DIR = path.join(LIFEOS_DIR, "MEMORY");
 const OBS_DIR = path.join(MEMORY_DIR, "OBSERVABILITY");
 const FAILURES_DIR = path.join(MEMORY_DIR, "LEARNING", "FAILURES");
@@ -94,7 +96,7 @@ export interface ClassReportRow {
 
 // ── Class-ID derivation (deterministic, no LLM) ──────────────────────────────
 function slugify(s: string, cap = 48): string {
-  return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, cap) || "unknown";
+  return uniKey(s, { max: cap, fallback: "unknown" });
 }
 
 /** Normalized signature for a tool error: first meaningful line, digits and paths stripped. */
@@ -118,12 +120,14 @@ export function classifyCaptureText(text: string): string {
 }
 
 // ── Stream parsers ───────────────────────────────────────────────────────────
-function loadJsonl(filepath: string): any[] {
+/** `onSkip` is told about every line that did not parse, so a caller can say how much of a stream it could not read
+ *  (public issue #2511, @drpaulobernardy). */
+export function loadJsonl(filepath: string, onSkip?: (filepath: string) => void): any[] {
   if (!fs.existsSync(filepath)) return [];
   return fs.readFileSync(filepath, "utf-8")
     .split("\n")
     .filter(l => l.trim())
-    .map(l => { try { return JSON.parse(l); } catch { return null; } })
+    .map(l => { try { return JSON.parse(l); } catch { onSkip?.(filepath); return null; } })
     .filter(x => x !== null);
 }
 
@@ -145,7 +149,7 @@ const STREAMS: StreamDef[] = [
   {
     file: "writing-gate.jsonl",
     // The hook's `decision: "block"` is its RESPONSE to the harness; the row it
-    // appends carries the telemetry vocabulary (hooks/WritingGate.hook.ts writes
+    // appended carried the telemetry vocabulary:
     // block-strong-no-run / pass-run-verified / telemetry-weak / no-content /
     // skip-recovery / telemetry-no-detector). Matching the literal "block"
     // dropped every writing-gate block from this ledger. Prefix-match so new
@@ -195,11 +199,11 @@ function collectCaptureEvents(): FailureEvent[] {
 }
 
 /** All failure events across every stream, oldest-first. windowDays=0 → all history. */
-export function collectFailureEvents(windowDays = 0): FailureEvent[] {
+export function collectFailureEvents(windowDays = 0, onSkip?: (filepath: string) => void): FailureEvent[] {
   const cutoff = windowDays > 0 ? Date.now() - windowDays * 86400_000 : 0;
   const events: FailureEvent[] = [];
   for (const s of STREAMS) {
-    for (const r of loadJsonl(path.join(OBS_DIR, s.file))) {
+    for (const r of loadJsonl(path.join(OBS_DIR, s.file), onSkip)) {
       const e = s.toEvent(r);
       if (!e || !e.ts) continue;
       if (cutoff && new Date(e.ts).getTime() < cutoff) continue;
@@ -222,10 +226,10 @@ export interface ObservabilityCluster {
 }
 
 /** Window-scoped clusters for the deriver's intake. Capture events excluded —
- *  those already flow to the deriver via ratings.jsonl. */
-export function collectObservabilityClusters(windowDays: number): ObservabilityCluster[] {
+ *  those already flow to the deriver via Errata (replacement since 2026-09-20). */
+export function collectObservabilityClusters(windowDays: number, onSkip?: (filepath: string) => void): ObservabilityCluster[] {
   const byClass = new Map<string, FailureEvent[]>();
-  for (const e of collectFailureEvents(windowDays)) {
+  for (const e of collectFailureEvents(windowDays, onSkip)) {
     if (e.source === "failure-capture") continue;
     const arr = byClass.get(e.classId) ?? [];
     arr.push(e);

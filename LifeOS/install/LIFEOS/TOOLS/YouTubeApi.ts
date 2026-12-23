@@ -19,6 +19,7 @@ for (const __k of ["LIFEOS_DIR", "LIFEOS_CONFIG_DIR", "PROJECTS_DIR"]) {
  * Commands:
  *   channel              Get channel statistics
  *   videos [count]       Get recent videos with stats (default: 10)
+ *   catalog              Emit every channel video as JSON lines, newest first
  *   video <id|title>     Get stats for specific video
  *   search <query>       Search channel videos
  *
@@ -27,12 +28,15 @@ for (const __k of ["LIFEOS_DIR", "LIFEOS_CONFIG_DIR", "PROJECTS_DIR"]) {
  *   YOUTUBE_CHANNEL_ID   Channel ID (required for channel/videos/search)
  *
  * @author LifeOS System
- * @version 1.0.0
+ * @version 1.0.0.5
  */
 
+import "./LoadSecrets.ts"; // keys from the secrets file, not Bun's automatic dotenv load (#3286)
 import { readFileSync } from 'fs'
-import { homedir } from 'os'
 import { join } from 'path'
+import { getClaudeDir } from './Paths'; // public issue #1974 @sabo961, PR #1918 @PigLardLord
+import { parseEnv } from './Env';
+import { ledgeredFetch } from './lib/YouTubeQuota';
 
 // Normalize env path vars that Claude Code injects without shell expansion (LifeOS#1404)
 for (const k of ["LIFEOS_DIR", "LIFEOS_CONFIG_DIR", "PROJECTS_DIR"]) {
@@ -58,26 +62,23 @@ function loadEnv(): Record<string, string> {
   // Canonical .env is ~/.claude/.env. LIFEOS_CONFIG_DIR names the LIFEOS
   // directory, NOT the dir holding .env — joining it produced the dead path
   // ~/.claude/LIFEOS/.env that nothing creates (public issue #1490).
-  const envPath = join(homedir(), '.claude', '.env')
-  const env: Record<string, string> = {}
+  const envPath = join(getClaudeDir(), '.env')
   try {
     const content = readFileSync(envPath, 'utf-8')
-    for (const line of content.split('\n')) {
-      const match = line.match(/^([^#=]+)=(.*)$/)
-      if (match) {
-        env[match[1].trim()] = match[2].trim().replace(/^["']|["']$/g, '')
-      }
-    }
+    // public issue #2100, @bowlax: use unified parseEnv to handle CRLF and export prefix
+    return parseEnv(content)
   } catch {
     // Ignore if file doesn't exist
   }
-  return env
+  return {}
 }
 
 const env = loadEnv()
 const API_KEY = process.env.YOUTUBE_API_KEY || env.YOUTUBE_API_KEY
 const CHANNEL_ID = process.env.YOUTUBE_CHANNEL_ID || env.YOUTUBE_CHANNEL_ID || ''
 const BASE_URL = 'https://www.googleapis.com/youtube/v3'
+// Every call is recorded in the YouTube quota ledger (lib/YouTubeQuota.ts).
+const ytFetch = ledgeredFetch('YouTubeApi', 'apikey')
 
 if (!API_KEY) {
   console.error(`${colors.red}Error: YOUTUBE_API_KEY not set${colors.reset}`)
@@ -87,11 +88,10 @@ if (!API_KEY) {
 // API helpers
 async function apiGet<T>(endpoint: string, params: Record<string, string>): Promise<T> {
   const url = new URL(`${BASE_URL}${endpoint}`)
-  url.searchParams.set('key', API_KEY)
   for (const [k, v] of Object.entries(params)) {
     url.searchParams.set(k, v)
   }
-  const res = await fetch(url.toString())
+  const res = await ytFetch(url.toString(), { headers: { 'X-Goog-Api-Key': API_KEY }, signal: AbortSignal.timeout(30000) })
   if (!res.ok) {
     const err = await res.json()
     throw new Error(err.error?.message || `API error: ${res.status}`)
@@ -171,6 +171,61 @@ async function getRecentVideos(count: number = 10): Promise<void> {
     const likes = formatNum(s?.likeCount || 0).padStart(8)
     console.log(`${title} ${colors.green}${views}${colors.reset} ${colors.yellow}${likes}${colors.reset}`)
   }
+}
+
+/** An ISO 8601 duration ("PT1M5S", "P0D") in seconds; null when it does not parse. */
+export function isoSeconds(d: string): number | null {
+  const m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(d ?? '')
+  if (!m) return null
+  return (Number(m[1] ?? 0) * 86400) + (Number(m[2] ?? 0) * 3600) + (Number(m[3] ?? 0) * 60) + Number(m[4] ?? 0)
+}
+
+async function getCatalog(): Promise<void> {
+  const channels = await apiGet<any>('/channels', { part: 'contentDetails', id: CHANNEL_ID })
+  const playlistId = channels.items?.[0]?.contentDetails?.relatedPlaylists?.uploads
+  if (!playlistId) throw new Error('Channel uploads playlist missing')
+  interface SearchResponse {
+    nextPageToken?: string
+    items: Array<{
+      contentDetails: { videoId: string }
+      snippet: {
+        title: string
+        description: string
+        publishedAt: string
+        thumbnails: Record<string, { url: string; width?: number; height?: number }>
+      }
+    }>
+  }
+
+  let pageToken: string | undefined
+  do {
+    const params: Record<string, string> = {
+      part: 'snippet,contentDetails',
+      playlistId,
+      maxResults: '50'
+    }
+    if (pageToken) params.pageToken = pageToken
+    const page = await apiGet<SearchResponse>('/playlistItems', params)
+    // Each upload's length, so a reader can tell a Short from a video (Loop ISA F11: clips and videos are counted apart).
+    const ids = page.items.map((v) => v.contentDetails.videoId)
+    const lengths = new Map<string, number>()
+    if (ids.length) {
+      const details = await apiGet<{ items: Array<{ id: string; contentDetails: { duration: string } }> }>('/videos', { part: 'contentDetails', id: ids.join(','), maxResults: '50' })
+      for (const d of details.items) { const s = isoSeconds(d.contentDetails.duration); if (s !== null) lengths.set(d.id, s) }
+    }
+    for (const video of page.items) {
+      const thumbnail = video.snippet.thumbnails.maxres ?? video.snippet.thumbnails.high ?? video.snippet.thumbnails.medium ?? video.snippet.thumbnails.default
+      console.log(JSON.stringify({
+        id: video.contentDetails.videoId,
+        title: video.snippet.title,
+        description: video.snippet.description,
+        publishedAt: video.snippet.publishedAt,
+        seconds: lengths.get(video.contentDetails.videoId) ?? null,
+        thumbnailUrl: thumbnail?.url ?? null
+      }))
+    }
+    pageToken = page.nextPageToken
+  } while (pageToken)
 }
 
 async function getVideoStats(query: string): Promise<void> {
@@ -258,12 +313,14 @@ ${colors.cyan}Usage:${colors.reset}
 ${colors.cyan}Commands:${colors.reset}
   channel              Get channel statistics
   videos [count]       Get recent videos with stats (default: 10)
+  catalog              Emit every channel video as JSON lines, newest first
   video <id|title>     Get stats for specific video
   search <query>       Search channel videos
 
 ${colors.cyan}Examples:${colors.reset}
   bun YouTubeApi.ts channel
   bun YouTubeApi.ts videos 5
+  bun YouTubeApi.ts catalog > channel-catalog.jsonl
   bun YouTubeApi.ts video "ThreatLocker"
   bun YouTubeApi.ts search "AI agents"
 `)
@@ -278,6 +335,9 @@ switch (cmd) {
     break
   case 'videos':
     await getRecentVideos(parseInt(args[0]) || 10)
+    break
+  case 'catalog':
+    await getCatalog()
     break
   case 'video':
     if (!args[0]) {

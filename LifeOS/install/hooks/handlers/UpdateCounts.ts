@@ -10,7 +10,7 @@
  * Previously this handler ALSO wrote settings.json.counts.{skills,hooks,...}
  * which the statusline + Banner read with mtime caching. That cache was
  * SessionEnd-cadence and stayed stale through every mid-session change.
- * {{PRINCIPAL_NAME}}'s call: kill the cache, read live every render. Statusline + Banner
+ * Renderers read the latest stored state on each render. Statusline + Banner
  * now call GetCounts.ts directly. The settings.json.counts field is dead.
  *
  * What this hook still does: Anthropic OAuth usage refresh + workspace cost
@@ -18,18 +18,41 @@
  * not a filesystem-walk cache.
  */
 
-import { readFileSync, writeFileSync } from 'fs';
-import { join } from 'path';
+import "../../LIFEOS/TOOLS/LoadSecrets.ts"; // keys from .env, not the shell (injection-defense ISC-7)
+import { readFileSync, writeFileSync, mkdirSync } from 'fs';
+import { join, dirname } from 'path';
 import { execSync } from 'child_process';
-import { getLifeosDir } from '../lib/paths';
-import { homedir } from "node:os";
+import { getLifeosDir, getClaudeDir } from '../lib/paths'; // public issue #1974 @sabo961, PR #1918 @PigLardLord
+import { readState as readPoolState, type PoolState } from '../../LIFEOS/TOOLS/AccountPool.ts';
+
+const POOL_FRESH_MS = 15 * 60_000;
 
 /**
- * Refresh usage cache from Anthropic OAuth API.
+ * The usage-cache payload from the account pool's own poll, for the account this login is on; null when there is no
+ * pool, it is older than 15 minutes, or the live account is not in it. The pool polls every account with that
+ * account's credentials. Reusing a fresh reading keeps this hook from competing for the endpoint's rate limit.
+ */
+export function usageFromPool(state: PoolState | null, now = Date.now()): Record<string, unknown> | null {
+  if (!state?.active_slug || !(now - Date.parse(state.fetched_at) <= POOL_FRESH_MS)) return null;
+  const row = state.accounts.find((a) => a.slug === state.active_slug);
+  if (!row || row.status !== 'ok') return null;
+  const win = (w: { pct: number | null; resets_at: string | null } | undefined) =>
+    w && w.pct !== null && w.resets_at ? { utilization: w.pct, resets_at: w.resets_at } : null;
+  return { five_hour: win(row.five_hour), seven_day: win(row.seven_day), source: 'account-pool', fetched_at: state.fetched_at };
+}
+
+/**
+ * Refresh usage cache: the account pool's fresh poll when there is one, else the Anthropic OAuth API.
  * Called by stop hook so status line never needs to make this 700ms API call.
  */
-async function refreshUsageCache(paiDir: string): Promise<void> {
-  const usageCachePath = join(paiDir, 'MEMORY/STATE/usage-cache.json');
+async function refreshUsageCache(lifeosDir: string): Promise<void> {
+  const usageCachePath = join(lifeosDir, 'MEMORY/STATE/usage-cache.json');
+  const pooled = (() => { try { return usageFromPool(readPoolState()); } catch { return null; } })();
+  if (pooled && (pooled.five_hour || pooled.seven_day)) {
+    mkdirSync(dirname(usageCachePath), { recursive: true });
+    writeFileSync(usageCachePath, JSON.stringify(pooled, null, 2) + '\n');
+    return;
+  }
 
   try {
     // Extract OAuth token — macOS Keychain or Linux credentials file
@@ -40,7 +63,7 @@ async function refreshUsageCache(paiDir: string): Promise<void> {
         { encoding: 'utf-8', timeout: 3000 }
       ).trim();
     } else {
-      const credPath = join(homedir(), '.claude', '.credentials.json');
+      const credPath = join(getClaudeDir(), '.credentials.json');
       credJson = readFileSync(credPath, 'utf-8').trim();
     }
 
@@ -58,8 +81,12 @@ async function refreshUsageCache(paiDir: string): Promise<void> {
     });
 
     if (!resp.ok) return;
-    const data = await resp.json() as Record<string, unknown>;
-    if (!data?.five_hour) return;
+    const data = await resp.json() as (Record<string, unknown> & {
+      five_hour?: { utilization?: number } | null;
+      seven_day?: { utilization?: number } | null;
+    }) | null;
+    const weeklyUtilization = data?.seven_day?.utilization;
+    if (!data || (!data.five_hour && !Number.isFinite(weeklyUtilization))) return;
 
     // Fetch API workspace cost if admin key is available
     const adminKey = process.env.ANTHROPIC_ADMIN_API_KEY;
@@ -89,7 +116,7 @@ async function refreshUsageCache(paiDir: string): Promise<void> {
               }
             }
           }
-          (data as any).workspace_cost = {
+          data.workspace_cost = {
             month_used_cents: Math.round(totalCostCents),
             updated_at: new Date().toISOString(),
           };
@@ -100,20 +127,22 @@ async function refreshUsageCache(paiDir: string): Promise<void> {
       }
     }
 
+    mkdirSync(dirname(usageCachePath), { recursive: true }); // absent on a fresh clone: git cannot track an empty dir (public PR #2030, @abseg)
     writeFileSync(usageCachePath, JSON.stringify(data, null, 2) + '\n');
-    console.error(`[UpdateCounts] Usage cache refreshed: 5H=${(data.five_hour as any)?.utilization}% 7D=${(data.seven_day as any)?.utilization}%`);
+    const percent = (utilization: number | undefined) => utilization == null ? 'n/a' : `${utilization}%`;
+    console.error(`[UpdateCounts] Usage cache refreshed: 5H=${percent(data.five_hour?.utilization)} 7D=${percent(weeklyUtilization)}`);
   } catch {
     // Non-fatal — status line falls back to stale cache
   }
 }
 
 /**
- * Handler called by UpdateCounts.hook.ts (SessionEnd).
+ * Handler called by SessionEndMaintenance.hook.ts (SessionEnd step usage-cache).
  * Now does ONLY the OAuth usage cache refresh.
  */
 export async function handleUpdateCounts(): Promise<void> {
-  const paiDir = getLifeosDir();
-  await refreshUsageCache(paiDir);
+  const lifeosDir = getLifeosDir();
+  await refreshUsageCache(lifeosDir);
 }
 
 if (import.meta.main) {

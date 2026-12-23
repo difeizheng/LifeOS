@@ -1,7 +1,10 @@
 #!/usr/bin/env bun
 /**
+ * @version 1.0.5.6
  * Preview a markdown file in the browser
  * Usage: bun PreviewMarkdown.ts <path-to-markdown>
+ *
+ * Render Markdown to static HTML before opening the preview.
  */
 
 import { writeFile, mkdtemp, readFile } from "fs/promises";
@@ -9,25 +12,19 @@ import { join, basename } from "path";
 import { tmpdir } from "os";
 import { $ } from "bun";
 
-const mdPath = process.argv[2];
-if (!mdPath) {
-  console.error("Usage: bun PreviewMarkdown.ts <path-to-markdown>");
-  process.exit(1);
+/** HTML-escape text for an element body or attribute value. */
+export function escapeHtml(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
-const content = await readFile(mdPath, "utf-8");
-const title = basename(mdPath, ".md");
-
-const tempDir = await mkdtemp(join(tmpdir(), "pai-preview-"));
-const htmlPath = join(tempDir, "preview.html");
-
-const html = `<!DOCTYPE html>
+export function renderPreviewHtml(content: string, title: string): string {
+  const html = Bun.markdown.html(content, { noHtmlBlocks: true, noHtmlSpans: true });
+  return `<!DOCTYPE html>
 <html>
 <head>
   <meta charset="UTF-8">
-  <title>${title}</title>
-  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
+  <title>${escapeHtml(title)}</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src https: http: data: file:; base-uri 'none'; form-action 'none'">
   <style>
     body {
       max-width: 800px;
@@ -49,19 +46,32 @@ const html = `<!DOCTYPE html>
   </style>
 </head>
 <body>
-  <div id="content"></div>
-  <script>
-    // Sanitize rendered HTML before injection — markdown can carry raw <script>/onerror XSS
-    document.getElementById('content').innerHTML = DOMPurify.sanitize(marked.parse(${JSON.stringify(content)}));
-  </script>
+  <div id="content">${html}</div>
 </body>
 </html>`;
+}
 
-await writeFile(htmlPath, html);
-await $`open ${htmlPath}`.quiet();
+async function main(): Promise<void> {
+  const mdPath = process.argv[2];
+  if (!mdPath) {
+    console.error("Usage: bun PreviewMarkdown.ts <path-to-markdown>");
+    process.exit(1);
+  }
 
-console.log(JSON.stringify({
-  success: true,
-  url: `file://${htmlPath}`,
-  path: htmlPath
-}, null, 2));
+  const content = await readFile(mdPath, "utf-8");
+  const title = basename(mdPath, ".md");
+
+  const tempDir = await mkdtemp(join(tmpdir(), "lifeos-preview-"));
+  const htmlPath = join(tempDir, "preview.html");
+
+  await writeFile(htmlPath, renderPreviewHtml(content, title));
+  await $`open ${htmlPath}`.quiet();
+
+  console.log(JSON.stringify({
+    success: true,
+    url: `file://${htmlPath}`,
+    path: htmlPath
+  }, null, 2));
+}
+
+if (import.meta.main) await main();

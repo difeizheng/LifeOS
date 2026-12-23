@@ -1,0 +1,16 @@
+{
+  "r2": {
+    "name": "lifeos-statvs-record"
+  },
+  "control": {
+    "name": "statvs-core-control",
+    "id": "<the database id that `cf d1 create replay-core-control` printed>"
+  },
+  "index": [
+    {
+      "month": "2031-01",
+      "name": "replay-idx-2031-01",
+      "id": "<the database id that `cf d1 create replay-idx-2031-01` printed>"
+    }
+  ]
+}

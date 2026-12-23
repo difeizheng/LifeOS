@@ -2,15 +2,14 @@
 //
 // 2026-07-14 agents-dashboard redesign: modes, effort tiers, presets, and the
 // per-phase ceremony are gone. A session is either TRACKED (an ISA backs it —
-// claims close on evidence, the climb is the story) or UNTRACKED (liveness
+// criteria close on evidence, the climb is the story) or UNTRACKED (liveness
 // only). `phase` survives as a coarse lifecycle signal (the values actually
 // written today: an active value at start, learn/complete at close).
 
 // `phase` is whatever the ISA declared, uppercased — current vocabulary or a
 // retired station name from an old row. Nothing switches on the literal: it is
 // resolved through PHASE_TO_ASCENT in LIFEOS/TOOLS/ascent.ts, so an unknown
-// value degrades to a real state instead of falling off a switch. Typed as a
-// plain string for exactly that reason (2026-07-27 unification).
+// value degrades to a real state, so use a string that can represent future phases.
 export type AlgorithmPhase = string;
 
 // ── Live activity (2026-07-22) — derived from tool-activity.jsonl server-side ──
@@ -58,9 +57,11 @@ export interface AlgorithmAgent {
   agentType: string;
   status: 'active' | 'idle' | 'completed';
   task?: string;
+  /** The model it ran on, from its sidecar and transcript; null when that cannot be told (Pulse ISA F41, ISC-786). */
+  model?: string | null;
 }
 
-/** One step of a run's ascent: claims closed / total at a moment in time. */
+/** One step of a run's ascent: criteria closed / total at a moment in time. */
 export interface ClimbPoint {
   ts: number;
   done: number;
@@ -92,7 +93,7 @@ export interface AlgorithmState {
   /** ISA iteration (1 = first run; 2+ = reopened/rework) */
   iteration?: number;
   reworkCount?: number;
-  /** An ISA backs this session — claims, evidence, the climb */
+  /** An ISA backs this session — criteria, evidence, the climb */
   tracked: boolean;
   /** Ascent history folded from work-events.jsonl */
   climb: ClimbPoint[];
@@ -103,6 +104,8 @@ export interface AlgorithmState {
   ratings?: RatingPulse[];
   sessionUUID?: string;
   completedAt?: number;
+  /** The model the session's own transcript recorded last; null when it cannot be told. */
+  model?: string | null;
 }
 
 export interface AlgorithmApiResponse {

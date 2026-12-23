@@ -3,10 +3,11 @@
  * returns a DailyRecord with zero side effects and zero model calls — which is what
  * makes v1 stable and testable. Persistence is a separate function.
  *
- * Time model: each app-focus event represents one poll interval of that app (capped —
- * a sleep gap does not inflate time because launchd fires no polls while asleep).
+ * Time model: each app-focus event represents one poll interval of that app. A sleep gap
+ * adds nothing because launchd fires no polls while asleep, and an awake but idle Mac adds
+ * nothing because appFocus writes no event once input has been idle (adapters/appFocus.ts).
  *
- * FALLBACK: app-focus needs macOS `osascript`, so on every other platform it yields
+ * FALLBACK: app-focus needs macOS `lsappinfo`, so on every other platform it yields
  * nothing and the whole time model reads zero while capture reports healthy. When a
  * day has no focus time, time is derived from claude-session cadence instead — the
  * signal that IS present everywhere. It is labelled as derived in the block itself,
@@ -148,11 +149,21 @@ function writeAtomic(path: string, content: string): void {
   renameSync(tmp, path); // atomic on the same filesystem
 }
 
-/** Persist a record as markdown + JSON under USER, atomically. */
+/** Persist a record as markdown + JSON under USER, atomically — and mirror the
+ *  day into Cortex as a typed Knowledge note (the record's `cortexRef` is the
+ *  forward link; the note's `source_conduit_date` points back). The note write
+ *  is best-effort: a Cortex failure never blocks the daily record. */
 export function writeDailyRecord(r: DailyRecord): { md: string; json: string } {
   mkdirSync(DAILY_DIR, { recursive: true });
   const paths = dailyPathsFor(r.date);
-  writeAtomic(paths.md, renderMarkdown(r));
-  writeAtomic(paths.json, JSON.stringify(r, null, 2));
+  let withRef: DailyRecord = r;
+  try {
+    const { writeCortexDayNote } = require("./cortexNote.ts") as typeof import("./cortexNote.ts");
+    withRef = { ...r, cortexRef: writeCortexDayNote(r) };
+  } catch {
+    /* note write failed — record persists without the ref, next rollup retries */
+  }
+  writeAtomic(paths.md, renderMarkdown(withRef));
+  writeAtomic(paths.json, JSON.stringify(withRef, null, 2));
   return paths;
 }

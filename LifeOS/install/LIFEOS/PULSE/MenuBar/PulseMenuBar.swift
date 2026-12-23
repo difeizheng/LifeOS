@@ -13,6 +13,7 @@ import Foundation
 
 let PULSE_API = "http://localhost:31337/api/menubar"
 let PULSE_DASHBOARD = "http://localhost:31337"
+let PULSE_VOICE_MUTE = "http://localhost:31337/voice/mute"
 let LAST_SEEN_KEY = "lifeos.pulse.menubar.lastSeenMs"
 
 // MARK: - /api/menubar payload
@@ -20,10 +21,6 @@ let LAST_SEEN_KEY = "lifeos.pulse.menubar.lastSeenMs"
 struct MenuBarPayload: Codable {
     let daemon: Daemon
     let counts: Counts
-    /// Optional so a Pulse that predates the sidecar block still decodes — this
-    /// struct decodes all-or-nothing, and a missing key would drop the whole menu
-    /// into offline mode.
-    let hermes: Hermes?
     let feed: [FeedItem]
 
     struct Daemon: Codable {
@@ -39,11 +36,6 @@ struct MenuBarPayload: Codable {
         let memory: Int
         let memoryPending: Int
         let work: Int
-    }
-    struct Hermes: Codable {
-        let status: String
-        let summary: String
-        let channels: String
     }
     struct FeedItem: Codable {
         let subsystem: String
@@ -68,13 +60,6 @@ struct PulseState: Codable {
     }
 }
 
-struct HeartbeatJob {
-    let name: String
-    let schedule: String
-    let type: String
-    let enabled: Bool
-}
-
 // MARK: - Formatting helpers
 
 func formatDuration(_ seconds: TimeInterval) -> String {
@@ -89,49 +74,8 @@ func formatDuration(_ seconds: TimeInterval) -> String {
     return "\(d)d \(h % 24)h"
 }
 
-func cronToHuman(_ expr: String) -> String {
-    let parts = expr.trimmingCharacters(in: .whitespaces).split(separator: " ").map(String.init)
-    guard parts.count == 5 else { return expr }
-    let (minute, hour, dom, month, dow) = (parts[0], parts[1], parts[2], parts[3], parts[4])
-    if minute.hasPrefix("*/"), hour == "*", dom == "*", month == "*", dow == "*" {
-        return "every \(String(minute.dropFirst(2)))min"
-    }
-    if dom == "*", month == "*", dow == "*", !hour.contains("*"), !minute.contains("*"),
-       let h = Int(hour), let m = Int(minute) {
-        let ampm = h >= 12 ? "pm" : "am"
-        let displayH = h == 0 ? 12 : (h > 12 ? h - 12 : h)
-        return m == 0 ? "daily at \(displayH)\(ampm)" : "daily at \(displayH):\(String(format: "%02d", m))\(ampm)"
-    }
-    return expr
-}
-
-func parseHeartbeatJobs(from path: String) -> [HeartbeatJob] {
-    let fm = FileManager.default
-    guard let data = fm.contents(atPath: path),
-          let content = String(data: data, encoding: .utf8) else { return [] }
-    var jobs: [HeartbeatJob] = []
-    var currentJob: [String: String]? = nil
-    func flush() {
-        if let job = currentJob, let name = job["name"], let schedule = job["schedule"] {
-            jobs.append(HeartbeatJob(name: name, schedule: schedule, type: job["type"] ?? "script", enabled: job["enabled"] != "false"))
-        }
-    }
-    for line in content.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        if trimmed.isEmpty || trimmed.hasPrefix("#") { continue }
-        if trimmed == "[[job]]" { flush(); currentJob = [:]; continue }
-        guard currentJob != nil else { continue }
-        let parts = trimmed.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-        guard parts.count == 2 else { continue }
-        var value = parts[1]
-        if value.hasPrefix("\"") && value.hasSuffix("\"") && value.count >= 2 { value = String(value.dropFirst().dropLast()) }
-        currentJob?[parts[0]] = value
-    }
-    flush()
-    return jobs
-}
-
-/// Offline status label from state.json (used only when the Pulse API is unreachable).
+/// Offline status label from state.json (used only when the Pulse API is unreachable). It does not count failing jobs
+/// from Pulse's cron state: those jobs run under Workflows v2 now, so that state is frozen (public issue #2853).
 func offlineStatus(pulseDir: String) -> (label: String, color: NSColor, state: PulseState?) {
     let fm = FileManager.default
     let statePath = "\(pulseDir)/state/state.json"
@@ -149,8 +93,6 @@ func offlineStatus(pulseDir: String) -> (label: String, color: NSColor, state: P
 
     let age = Date().timeIntervalSince(modDate)
     if !alive && age > 120 { return ("Stopped", .systemGray, state) }
-    let failing = state.jobs.values.filter { $0.consecutiveFailures >= 3 }.count
-    if failing > 0 { return ("Failing — \(failing) job\(failing == 1 ? "" : "s")", .systemRed, state) }
     if age > 120 { return ("Running — tick stale", .systemYellow, state) }
     let uptime = Date().timeIntervalSince1970 - state.startedAt / 1000
     return ("Running — \(formatDuration(uptime))", .systemGreen, state)
@@ -165,19 +107,6 @@ func statusColor(_ status: String) -> NSColor {
     }
 }
 
-/// Sidecar states are its own vocabulary — `flapping` has no daemon equivalent
-/// and is the one worth seeing, so it gets its own colour rather than the
-/// default gray a shared mapper would give it.
-func hermesColor(_ status: String) -> NSColor {
-    switch status {
-    case "up": return .systemGreen
-    case "degraded": return .systemYellow
-    case "flapping": return .systemOrange
-    case "down": return .systemRed
-    default: return .systemGray
-    }
-}
-
 // MARK: - App Delegate
 
 class PulseMenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -185,6 +114,10 @@ class PulseMenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var pollTimer: Timer?
     private var payload: MenuBarPayload?
     private var apiReachable = false
+    /// nil = voice server unreachable (row hidden); polled with the main payload.
+    private var voiceMuted: Bool?
+    /// Scheduled Workflows v2 definitions from /api/workflows; nil until a fetch succeeds (submenu hidden).
+    private var workflowJobs: [WorkflowJob]?
 
     private let pulseDir: String
     private let pollInterval: TimeInterval = 5.0
@@ -203,9 +136,26 @@ class PulseMenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.fetchAndRefresh()
         }
         fetchAndRefresh()
+        fetchWorkflows()
     }
 
     // MARK: - Fetch
+
+    /// The workflows inventory is about a megabyte, so it is fetched at launch and when the menu opens, not every poll.
+    private func fetchWorkflows() {
+        guard let url = URL(string: PULSE_WORKFLOWS_API) else { return }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 8.0
+        URLSession.shared.dataTask(with: req) { [weak self] data, resp, _ in
+            var jobs: [WorkflowJob]? = nil
+            if let http = resp as? HTTPURLResponse, http.statusCode == 200, let data = data { jobs = parseWorkflowJobs(from: data) }
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.workflowJobs = jobs
+                self.rebuildMenu()
+            }
+        }.resume()
+    }
 
     private func fetchAndRefresh() {
         guard let url = URL(string: PULSE_API) else { return }
@@ -221,6 +171,52 @@ class PulseMenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.apiReachable = (newPayload != nil)
                 if let p = newPayload { self.payload = p }
                 self.updateIcon()
+                self.rebuildMenu()
+            }
+        }.resume()
+        fetchVoiceMuteState()
+    }
+
+    // MARK: - Voice mute (the recording/call kill switch)
+
+    private func fetchVoiceMuteState() {
+        guard let url = URL(string: PULSE_VOICE_MUTE) else { return }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 2.0
+        URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
+            var muted: Bool? = nil
+            if let data,
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let m = obj["muted"] as? Bool {
+                muted = m
+            }
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                if self.voiceMuted != muted {
+                    self.voiceMuted = muted
+                    self.rebuildMenu()
+                }
+            }
+        }.resume()
+    }
+
+    @objc private func toggleVoiceMute() {
+        guard let url = URL(string: PULSE_VOICE_MUTE) else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 3.0
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = Data("{\"source\":\"pulse-menubar\"}".utf8)
+        URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
+            var muted: Bool? = nil
+            if let data,
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let m = obj["muted"] as? Bool {
+                muted = m
+            }
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.voiceMuted = muted
                 self.rebuildMenu()
             }
         }.resume()
@@ -355,15 +351,6 @@ class PulseMenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let countsItem = disabledItem(countBits.joined(separator: "    "), indent: 1, color: .labelColor, size: 12)
             menu.addItem(countsItem)
 
-            // Hermes sidecar — separate process tree, so it gets its own row
-            // rather than a count. Absent means not installed: no row at all.
-            // `summary` already names the channel count when there is one, so the
-            // separate `channels` field stays out of this row rather than
-            // repeating it.
-            if let h = p.hermes, h.status != "absent" {
-                menu.addItem(disabledItem("Hermes  \(h.summary)", indent: 1, color: hermesColor(h.status), size: 12))
-            }
-
             menu.addItem(NSMenuItem.separator())
             menu.addItem(disabledItem("RECENT", indent: 1, color: .tertiaryLabelColor, size: 10))
 
@@ -389,27 +376,33 @@ class PulseMenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(NSMenuItem.separator())
         }
 
+        // Voice mute toggle — the recording/call kill switch. Hidden when the
+        // voice server is unreachable; audio only, desktop notifications keep flowing.
+        if let muted = voiceMuted {
+            // Uppercase "M" renders as ⇧⌘M — plain ⌘M is system minimize (2026-08-18).
+            let voice = NSMenuItem(title: muted ? "🔇 Voice: Muted" : "🔊 Voice: On",
+                                   action: #selector(toggleVoiceMute), keyEquivalent: "M")
+            voice.target = self
+            voice.state = muted ? .on : .off
+            menu.addItem(voice)
+        }
+
         // Open dashboard
         let dash = NSMenuItem(title: "Open Pulse Dashboard", action: #selector(openDashboard), keyEquivalent: "d")
         dash.target = self
         menu.addItem(dash)
 
-        // Jobs submenu (full detail preserved)
-        let jobs = parseHeartbeatJobs(from: "\(pulseDir)/PULSE.toml")
-        if !jobs.isEmpty {
-            let state = apiReachable ? offlineStatus(pulseDir: pulseDir).state : offlineStatus(pulseDir: pulseDir).state
-            let jobsItem = NSMenuItem(title: "Jobs (\(jobs.count))", action: nil, keyEquivalent: "")
+        // Workflows submenu: the scheduled Workflows v2 definitions that actually run, each with its last run
+        // (public issue #2853, @jeroensangers). Hidden while Pulse is unreachable rather than shown stale.
+        if apiReachable, let jobs = workflowJobs, !jobs.isEmpty {
+            let failing = jobs.filter { $0.failing }.count
+            let jobsItem = NSMenuItem(title: failing > 0 ? "Workflows (\(jobs.count), \(failing) failing)" : "Workflows (\(jobs.count))", action: nil, keyEquivalent: "")
             let sub = NSMenu()
             for job in jobs {
-                let js = state?.jobs[job.name]
-                var info = cronToHuman(job.schedule)
-                if let js = js, js.consecutiveFailures > 0 { info += "  ·  \(js.consecutiveFailures)x fail" }
-                let mark = !job.enabled ? "○" : (js?.consecutiveFailures ?? 0) >= 3 ? "●" : "•"
-                let line = "\(mark)  \(job.name)  —  \(info)"
-                let it = NSMenuItem(title: line, action: nil, keyEquivalent: "")
+                let it = NSMenuItem(title: job.line, action: nil, keyEquivalent: "")
                 it.isEnabled = false
-                let color: NSColor = !job.enabled ? .tertiaryLabelColor : ((js?.consecutiveFailures ?? 0) >= 3 ? .systemRed : .labelColor)
-                it.attributedTitle = NSAttributedString(string: line, attributes: [.foregroundColor: color, .font: NSFont.menuFont(ofSize: 12)])
+                let color: NSColor = job.failing ? .systemRed : .labelColor
+                it.attributedTitle = NSAttributedString(string: job.line, attributes: [.foregroundColor: color, .font: NSFont.menuFont(ofSize: 12)])
                 sub.addItem(it)
             }
             jobsItem.submenu = sub
@@ -449,6 +442,7 @@ class PulseMenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         markSeen()
         updateIcon()          // badge clears immediately
         fetchAndRefresh()     // freshest content while open
+        fetchWorkflows()
     }
 
     // MARK: - Actions
@@ -486,9 +480,16 @@ class PulseMenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 }
 
 // MARK: - Entry Point
+// @main rather than top-level code, because the app now compiles from more than one file (WorkflowJobs.swift).
 
-let app = NSApplication.shared
-app.setActivationPolicy(.accessory)
-let delegate = PulseMenuBarApp()
-app.delegate = delegate
-app.run()
+@main
+@MainActor
+struct PulseMenuBarMain {
+    static func main() {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        let delegate = PulseMenuBarApp()
+        app.delegate = delegate
+        app.run()
+    }
+}

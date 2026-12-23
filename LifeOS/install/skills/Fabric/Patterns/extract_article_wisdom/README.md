@@ -61,13 +61,13 @@ You can reference the `extractwisdom` **system** and **user** content directly l
 ### Pull the _system_ prompt directly
 
 ```sh
-curl -sS https://raw.githubusercontent.com/danielmiessler/fabric/main/Patterns/extract_wisdom/dmiessler/extract_wisdom-1.0.0/system.md
+curl -sS https://raw.githubusercontent.com/danielmiessler/fabric/main/patterns/extract_wisdom/dmiessler/extract_wisdom-1.0.0/system.md
 ```
 
 ### Pull the _user_ prompt directly
 
 ```sh
-curl -sS https://raw.githubusercontent.com/danielmiessler/fabric/main/Patterns/extract_wisdom/dmiessler/extract_wisdom-1.0.0/user.md
+curl -sS https://raw.githubusercontent.com/danielmiessler/fabric/main/patterns/extract_wisdom/dmiessler/extract_wisdom-1.0.0/user.md
 ```
 
 ## Output
@@ -149,6 +149,6 @@ This allows you to quickly extract what's valuable and meaningful from the conte
 
 ## Meta
 
-- **Author**: {{PRINCIPAL_FULL_NAME}}
+- **Author**: Daniel Miessler
 - **Version Information**: {{PRINCIPAL_NAME}}'s main `extractwisdom` version.
 - **Published**: January 5, 2024

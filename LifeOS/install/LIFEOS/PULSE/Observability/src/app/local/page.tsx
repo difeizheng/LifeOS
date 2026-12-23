@@ -1,455 +1,108 @@
 "use client";
-
-// HERO: selecting a section tints the whole view in that section's dim color —
-// the date rails, group headers, and list markers shift with it.
-
-import { useEffect, useState, useCallback } from "react";
+// /local: what is happening in the principal's town (Pulse ISA F44, ISC-887..889; ISC-811 for the facts it keeps).
+// The views are in LocalViews.tsx and the rules in localData.ts; this page reads GET /api/local-intelligence and its
+// /history route, runs the refresh, and lays the views out: today and its sources, the last 30 days and the year,
+// then every section by range.
+import { useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { MapPin } from "lucide-react";
+import { ApiError, apiQuery, apiSend, invalidateApi, useApi } from "@/lib/api";
+import { PageShell, PageHeader, TabBar, type TabSpec } from "@/components/ui/chrome";
+import { FeedContext, FeedFailed, plainError } from "@/app/today/sections";
+import { fmtDateParts } from "@/lib/time";
+import SampleMark, { sampledScope } from "@/components/SampleMark";
+import { notSetUp, own, sampleOf, type SampleTag } from "@/lib/samples";
+import { RANGES, SECTION_KEYS, cardRows, cleanDigest, sampleWindow, dayBins, digestSummary, feedNotes, refreshFailureWords, type History, type HistoryItem, type Item, type Range, type SectionKey } from "./localData";
 import {
-  Building2,
-  Shield,
-  Briefcase,
-  Users,
-  ScrollText,
-  Vote,
-  Gavel,
-  Newspaper,
-  LayoutGrid,
-  RefreshCw,
-  AlertCircle,
-  AlertTriangle,
-  type LucideIcon,
-} from "lucide-react";
-import { PageShell, PageHeader, Panel, Pill, TabBar, EmptyState, dimStyle, type Dim, type TabSpec } from "@/components/ui/chrome";
+  LocalHeaderStats,
+  LocalLoading,
+  NotYetMade,
+  RecentLanes,
+  RefreshButton,
+  SectionCard,
+  SectionDetail,
+  SectionPicker,
+  LocalSampleContext,
+  SourcesPanel,
+  StaleNote,
+  TodayHero,
+  YearGrid,
+  type SectionTab,
+} from "./LocalViews";
 
-type SourceStatus = "ok" | "unavailable" | "empty";
-type Item = { title: string; source: string; url: string; date: string; summary?: string };
-type FetchResult = { items: Item[]; source_status: SourceStatus; errors?: string[] };
-
-interface Digest {
-  meta: {
-    city: string;
-    state: string;
-    county?: string;
-    zip?: string;
-    generated_at: string;
-    sources_used: string[];
-    sources_failed: string[];
-    errors: string[];
-  };
-  construction: FetchResult;
-  crime: FetchResult;
-  business: FetchResult;
-  officials: FetchResult;
-  legislation: FetchResult;
-  elections: FetchResult;
-  arrests: FetchResult;
-  news: FetchResult;
-}
-
-type SectionKey =
-  | "construction"
-  | "crime"
-  | "business"
-  | "officials"
-  | "legislation"
-  | "elections"
-  | "arrests"
-  | "news";
-
-type HistoryItem = Item & { digest_date: string };
-
-interface History {
-  range: string;
-  window_days: number;
-  days_covered: number;
-  first_date: string | null;
-  last_date: string | null;
-  city: string | null;
-  state: string | null;
-  sections: Record<SectionKey, { items: HistoryItem[]; days_with_data: number }>;
-}
-
-type Range = "day" | "week" | "month" | "year";
-type SectionTab = "all" | SectionKey;
-
-const RANGES: { id: Range; label: string }[] = [
-  { id: "day", label: "日" },
-  { id: "week", label: "周" },
-  { id: "month", label: "月" },
-  { id: "year", label: "年" },
-];
-
-interface SectionDef {
-  key: SectionKey;
-  label: string;
-  icon: LucideIcon;
-  dim: Dim;
-  emptyHint: string;
-}
-
-const SECTIONS: SectionDef[] = [
-  { key: "construction", label: "建设", icon: Building2, dim: "money", emptyHint: "此时间窗口内无新建筑许可。" },
-  { key: "crime", label: "治安", icon: Shield, dim: "err", emptyHint: "此时间窗口内无新治安统计。" },
-  { key: "business", label: "新商业", icon: Briefcase, dim: "ok", emptyHint: "此时间窗口内无新开业商家。" },
-  { key: "officials", label: "官员动态", icon: Users, dim: "blue", emptyHint: "此时间窗口内无官员动态。" },
-  { key: "legislation", label: "立法", icon: ScrollText, dim: "relationships", emptyHint: "此时间窗口内无待审或已颁布法规。" },
-  { key: "elections", label: "选举", icon: Vote, dim: "freedom", emptyHint: "暂无即将举行的选举。" },
-  { key: "arrests", label: "逮捕", icon: Gavel, dim: "warn", emptyHint: "此时间窗口内无新逮捕报告。" },
-  { key: "news", label: "本地新闻", icon: Newspaper, dim: "rhythms", emptyHint: "此时间窗口内无本地新闻。" },
-];
-
-const SECTION_BY_KEY = Object.fromEntries(SECTIONS.map((s) => [s.key, s])) as Record<SectionKey, SectionDef>;
-
-const STALE_AFTER_MS = 36 * 3600 * 1000;
-// The refresh includes an AI research pass for sections the fetchers can't
-// cover — allow minutes, not seconds, before giving up on the poll.
+// The refresh includes an AI research pass for sections the fetchers can't cover: allow minutes, not seconds, before giving up on the poll.
 const REFRESH_POLL_MS = 6 * 60_000;
+const DIGEST_PATH = "/api/local-intelligence";
+const HISTORY_PATH = "/api/local-intelligence/history?range=";
+const CARD_ROWS = 2;
+const RANGE_TABS: TabSpec<Range>[] = RANGES.map((r) => ({ id: r.id, label: r.label }));
+
+/**
+ * The region a shipped sample draws in (Pulse ISA F67): `data-sampled` calms the alarm tones inside it, so an invented
+ * digest never reads as a fault. It adds no box of its own, and the reader's own digest is drawn with no wrapper at all.
+ */
+function SampledScope({ sample, children }: { sample: SampleTag | null; children: React.ReactNode }) {
+  if (!sample) return <>{children}</>;
+  return (
+    <LocalSampleContext.Provider value={sample}>
+      <div {...sampledScope(sample)} className="contents">{children}</div>
+    </LocalSampleContext.Provider>
+  );
+}
 
 function fmtRangeDate(s: string | null, windowDays: number): string {
   if (!s) return "—";
-  const t = new Date(`${s}T12:00:00`);
-  if (!Number.isFinite(t.getTime())) return s;
-  // Windows that can span a year boundary need the year or the strip reads
-  // backwards ("Jul 18 – Jul 17").
-  return t.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    ...(windowDays > 31 ? { year: "numeric" } : {}),
-  });
-}
-
-function shortDate(s: string): string {
-  const t = new Date(s.length === 10 ? `${s}T12:00:00` : s);
-  if (!Number.isFinite(t.getTime())) return s;
-  return t.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-}
-
-function relativeTime(iso: string): string {
-  if (!iso) return "";
-  const t = new Date(iso).getTime();
-  if (!Number.isFinite(t)) return "";
-  const ago = Math.floor((Date.now() - t) / 1000);
-  // Future-dated items (bid deadlines, upcoming elections) get the absolute
-  // date — a negative "-521489s ago" is a bug, not information.
-  if (ago < 0) return shortDate(iso);
-  if (ago < 60) return `${ago}秒前`;
-  if (ago < 3600) return `${Math.floor(ago / 60)}分钟前`;
-  if (ago < 86400) return `${Math.floor(ago / 3600)}小时前`;
-  if (ago < 86400 * 30) return `${Math.floor(ago / 86400)}天前`;
-  if (ago < 86400 * 365) return `${Math.floor(ago / (86400 * 30))}月前`;
-  return `${Math.floor(ago / (86400 * 365))}年前`;
-}
-
-/* ── Segmented time picker — deliberately NOT a pill row, so "when" reads as a
-   different control class than the section "what" tabs below it. ── */
-function TimePicker({ value, onChange }: { value: Range; onChange: (r: Range) => void }) {
-  return (
-    <div className="inline-flex rounded-md border border-line-2 overflow-hidden">
-      {RANGES.map((r, i) => {
-        const active = r.id === value;
-        return (
-          <button
-            key={r.id}
-            type="button"
-            onClick={() => onChange(r.id)}
-            className={`px-3.5 py-1.5 text-[13px] transition-colors ${
-              i > 0 ? "border-l border-line-2" : ""
-            } ${active ? "font-semibold" : "font-medium text-ink-3 hover:text-ink-2"}`}
-            style={
-              active
-                ? {
-                    color: "var(--ink-1)",
-                    background: "color-mix(in srgb, var(--accent-soft) 22%, transparent)",
-                    boxShadow: "inset 0 -2px 0 var(--accent-soft)",
-                  }
-                : undefined
-            }
-          >
-            {r.label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-function RefreshButton({ refreshing, onClick }: { refreshing: boolean; onClick: () => void }) {
-  return (
-    <button
-      onClick={onClick}
-      disabled={refreshing}
-      className="inline-flex items-center gap-2 rounded-md border border-line-2 hover:border-line-3 disabled:opacity-50 px-3 py-1.5 text-sm text-ink-2 transition-colors"
-    >
-      <RefreshCw className={refreshing ? "w-4 h-4 animate-spin" : "w-4 h-4"} />
-      {refreshing ? "调研中…" : "立即刷新"}
-    </button>
-  );
-}
-
-function ItemRow({
-  item,
-  dim,
-  showAbsoluteDates,
-}: {
-  item: Item | HistoryItem;
-  dim: Dim;
-  showAbsoluteDates: boolean;
-}) {
-  const when = item.date || (item as HistoryItem).digest_date || "";
-  return (
-    <li className="group">
-      <a
-        href={item.url}
-        target="_blank"
-        rel="noreferrer"
-        className="block border-l-2 pl-3.5 -ml-0.5 transition-colors"
-        style={{ borderColor: `color-mix(in srgb, ${dimColor(dim)} 45%, transparent)` }}
-      >
-        <div className="text-[14px] font-medium text-ink-1 leading-snug group-hover:text-[color:var(--accent-soft)] transition-colors">
-          {item.title}
-        </div>
-        {item.summary ? (
-          <p className="mt-1 text-[13px] text-ink-2 leading-relaxed">{item.summary}</p>
-        ) : null}
-        <div className="mt-1.5 text-[12px] uppercase tracking-[0.15em] text-ink-3 mono tabular-nums flex items-center gap-2">
-          <span className="truncate max-w-[60%]">{item.source}</span>
-          {when ? (
-            <>
-              <span className="text-ink-3">·</span>
-              <span>{showAbsoluteDates ? shortDate(when) : relativeTime(when)}</span>
-            </>
-          ) : null}
-        </div>
-      </a>
-    </li>
-  );
-}
-
-function dimColor(dim: Dim): string {
-  // dimStyle returns { color } for active pills — reuse that as the section hue.
-  return (dimStyle(dim, true) as { color?: string }).color ?? "var(--ink-3)";
-}
-
-/* ── Compact card used in the All grid ── */
-function SectionCard({
-  section,
-  items,
-  status,
-  emptyText,
-  showAbsoluteDates,
-  daysWithData,
-  onOpen,
-}: {
-  section: SectionDef;
-  items: (Item | HistoryItem)[];
-  status?: SourceStatus;
-  emptyText: string;
-  showAbsoluteDates: boolean;
-  daysWithData?: number;
-  onOpen: () => void;
-}) {
-  const Icon = section.icon;
-  const dotColor =
-    status === "ok" ? "var(--ok)" : status === "empty" ? "var(--ink-3)" : status ? "var(--warn)" : "var(--ink-3)";
-  return (
-    <Panel as="section" hover className="flex flex-col">
-      <header className="flex items-center justify-between mb-4">
-        <button type="button" onClick={onOpen} className="cursor-pointer" title={`打开 ${section.label}`}>
-          <Pill dim={section.dim}>
-            <Icon className="w-3.5 h-3.5" />
-            <span className="uppercase tracking-[0.16em] font-semibold">{section.label}</span>
-          </Pill>
-        </button>
-        <div className="flex items-center gap-2 text-[12px] uppercase tracking-wider text-ink-3 mono tabular-nums">
-          {items.length > 0 ? <span>{items.length}</span> : null}
-          {daysWithData != null && daysWithData > 0 ? <span>· {daysWithData}d</span> : null}
-          {status ? (
-            <div className="flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full" style={{ background: dotColor }} />
-              <span>{status}</span>
-            </div>
-          ) : null}
-        </div>
-      </header>
-
-      {items.length === 0 ? (
-        <p className="text-sm text-ink-2 italic">
-          {status === "unavailable" ? "此城市暂无数据源。" : emptyText}
-        </p>
-      ) : (
-        <ul className="space-y-3.5 flex-1">
-          {items.slice(0, 5).map((item, i) => (
-            <li key={i} className="group">
-              <a href={item.url} target="_blank" rel="noreferrer" className="block">
-                <div className="text-[14px] font-medium text-ink-1 leading-snug group-hover:text-[color:var(--accent-soft)] transition-colors line-clamp-2">
-                  {item.title}
-                </div>
-                {item.summary && item.summary.toLowerCase() !== item.title.toLowerCase() ? (
-                  <p className="mt-1 text-[13px] text-ink-2 leading-relaxed line-clamp-2">{item.summary}</p>
-                ) : null}
-                <div className="mt-1 text-[12px] uppercase tracking-[0.15em] text-ink-3 mono tabular-nums flex items-center gap-2">
-                  <span className="truncate max-w-[60%]">{item.source}</span>
-                  {(item.date || (item as HistoryItem).digest_date) ? (
-                    <>
-                      <span className="text-ink-3">·</span>
-                      <span>
-                        {showAbsoluteDates
-                          ? shortDate(item.date || (item as HistoryItem).digest_date)
-                          : relativeTime(item.date || (item as HistoryItem).digest_date)}
-                      </span>
-                    </>
-                  ) : null}
-                </div>
-              </a>
-            </li>
-          ))}
-          {items.length > 5 ? (
-            <li>
-              <button
-                type="button"
-                onClick={onOpen}
-                className="text-[12px] uppercase tracking-[0.15em] mono text-ink-3 hover:text-ink-2 transition-colors"
-              >
-                +{items.length - 5} 条更多 →
-              </button>
-            </li>
-          ) : null}
-        </ul>
-      )}
-    </Panel>
-  );
-}
-
-/* ── Expanded single-section view — items grouped by date for range views ── */
-function SectionDetail({
-  section,
-  items,
-  status,
-  range,
-}: {
-  section: SectionDef;
-  items: (Item | HistoryItem)[];
-  status?: SourceStatus;
-  range: Range;
-}) {
-  const Icon = section.icon;
-  const hue = dimColor(section.dim);
-  if (items.length === 0) {
-    return (
-      <Panel>
-        <EmptyState
-          icon={Icon}
-          title={status === "unavailable" ? "此城市暂无数据源。" : section.emptyHint}
-        />
-      </Panel>
-    );
-  }
-
-  if (range === "day") {
-    return (
-      <Panel as="section">
-        <ul className="space-y-5">
-          {items.map((item, i) => (
-            <ItemRow key={i} item={item} dim={section.dim} showAbsoluteDates={false} />
-          ))}
-        </ul>
-      </Panel>
-    );
-  }
-
-  // Range views: group by the date the item entered the digest history.
-  // Render cap keeps a year of dense data (hundreds of incidents) scrollable.
-  const RENDER_CAP = 120;
-  const capped = items.slice(0, RENDER_CAP);
-  const overflow = items.length - capped.length;
-  const groups = new Map<string, (Item | HistoryItem)[]>();
-  for (const it of capped) {
-    const d = (it as HistoryItem).digest_date || it.date || "undated";
-    if (!groups.has(d)) groups.set(d, []);
-    groups.get(d)!.push(it);
-  }
-  const ordered = [...groups.entries()].sort((a, b) => (a[0] < b[0] ? 1 : -1));
-
-  return (
-    <Panel as="section">
-      <div className="space-y-7">
-        {overflow > 0 ? (
-          <p className="text-[12px] uppercase tracking-[0.15em] text-ink-3 mono">
-            显示最新 {capped.length} 条，共 {items.length} 条
-          </p>
-        ) : null}
-        {ordered.map(([date, group]) => (
-          <div key={date}>
-            <div
-              className="text-[12px] uppercase tracking-[0.2em] mono mb-3.5 pb-1.5 border-b"
-              style={{ color: hue, borderColor: `color-mix(in srgb, ${hue} 25%, transparent)` }}
-            >
-              {date === "undated" ? "未标注日期" : shortDate(date)}
-            </div>
-            <ul className="space-y-5">
-              {group.map((item, i) => (
-                <ItemRow key={i} item={item} dim={section.dim} showAbsoluteDates={range !== "week"} />
-              ))}
-            </ul>
-          </div>
-        ))}
-      </div>
-    </Panel>
-  );
+  // Windows that can span a year boundary need the year or the strip reads backwards ("Jul 18 – Jul 17"). A day key has no zone: noon UTC keeps the day fixed.
+  return fmtDateParts(s + "T12:00:00Z", { month: "short", day: "numeric", ...(windowDays > 31 ? { year: "numeric" } : {}) }, s);
 }
 
 export default function LocalPage() {
-  const [digest, setDigest] = useState<Digest | null>(null);
-  const [history, setHistory] = useState<Partial<Record<Range, History>>>({});
+  const queryClient = useQueryClient();
   const [range, setRange] = useState<Range>("day");
   const [section, setSection] = useState<SectionTab>("all");
-  const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [refreshNote, setRefreshNote] = useState<string | null>(null);
+  const now = Date.now();
 
-  const load = useCallback(async () => {
-    try {
-      const res = await fetch("/api/local-intelligence", { cache: "no-store" });
-      if (!res.ok) {
-        setError(res.status === 404 ? "not-yet-generated" : `http_${res.status}`);
-        setDigest(null);
-        return;
-      }
-      const j = (await res.json()) as Digest;
-      setDigest(j);
-      setError(null);
-    } catch (err) {
-      setError((err as Error).message);
-      setDigest(null);
-    }
-  }, []);
-
-  const loadHistory = useCallback(async (r: Exclude<Range, "day">) => {
-    try {
-      const res = await fetch(`/api/local-intelligence/history?range=${r}`, { cache: "no-store" });
-      if (!res.ok) return;
-      const j = (await res.json()) as History;
-      setHistory((h) => ({ ...h, [r]: j }));
-    } catch {
-      /* history is additive — the Day view still works without it */
-    }
-  }, []);
+  // The digest loads once and on tab focus; a failed refetch keeps the last good digest on screen.
+  const digestQuery = useApi<unknown>(DIGEST_PATH, { retry: false });
+  // A machine with no digest answers { configured: false, reason }; that is the "not made yet" state, never a digest to clean.
+  // With the shipped sample over it (Pulse ISA F67) it is drawn as a digest under the sample's mark.
+  const unconfigured = notSetUp(digestQuery.data) ? (digestQuery.data as { reason?: unknown }) : null;
+  const sample = sampleOf(digestQuery.data);
+  const digest = useMemo(() => (unconfigured ? null : cleanDigest(digestQuery.data)), [digestQuery.data, unconfigured]);
+  // History is additive: today's view works without it, and a failed read draws a plain failed-feed card where it would show.
+  const monthQuery = useApi<History>(HISTORY_PATH + "month", { retry: false });
+  const yearQuery = useApi<History>(HISTORY_PATH + "year", { retry: false });
+  const rangeQuery = useApi<History>(range === "day" ? null : HISTORY_PATH + range, { retry: false });
+  // The sample's history is one year for every range; each view keeps only its own window.
+  const month = sampleWindow(monthQuery.data ?? null, "month", now, !!sampleOf(monthQuery.data));
+  const year = sampleWindow(yearQuery.data ?? null, "year", now, !!sampleOf(yearQuery.data));
+  const hist = range === "day" ? null : sampleWindow(rangeQuery.data ?? null, range, now, !!sampleOf(rangeQuery.data));
 
   const refreshNow = async () => {
     setRefreshing(true);
+    setRefreshNote(null);
     try {
-      await fetch("/api/local-intelligence/refresh", { method: "POST" });
+      try {
+        await apiSend(DIGEST_PATH + "/refresh", "POST");
+      } catch (e) {
+        setRefreshNote(refreshFailureWords(e instanceof ApiError ? e.body : ""));
+        return;
+      }
       const start = Date.now();
       while (Date.now() - start < REFRESH_POLL_MS) {
         await new Promise((r) => setTimeout(r, 5000));
-        const res = await fetch("/api/local-intelligence", { cache: "no-store" });
-        if (res.ok) {
-          const j = (await res.json()) as Digest;
-          if (!digest || j.meta.generated_at !== digest.meta.generated_at) {
-            setDigest(j);
-            setError(null);
-            setHistory({}); // invalidate range caches — today's digest changed
+        try {
+          // A sample is never a new digest: only the reader's own answer ends the wait, and any one does while a sample shows.
+          const j = own<{ meta?: { generated_at?: string } }>(await queryClient.fetchQuery({ ...apiQuery<{ meta?: { generated_at?: string } }>(DIGEST_PATH), staleTime: 0 }));
+          if (j?.meta?.generated_at && (!digest || sample || j.meta.generated_at !== digest.meta.generated_at)) {
+            // fetchQuery already wrote the new digest into the cache; today's digest changed, so drop the range caches.
+            void invalidateApi(queryClient, "/api/local-intelligence/history");
             break;
           }
+        } catch {
+          /* not generated yet or a transient failure: keep polling */
         }
       }
     } finally {
@@ -457,168 +110,128 @@ export default function LocalPage() {
     }
   };
 
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const refreshButton = <RefreshButton refreshing={refreshing} onClick={refreshNow} />;
+  const qErr = digestQuery.error;
+  const notMade = !digest && !qErr && unconfigured !== null;
+  const notMadeReason = typeof unconfigured?.reason === "string" ? unconfigured.reason : undefined;
+  const header = (subtitle: string, actions?: React.ReactNode) => <PageHeader icon={MapPin} title="Local" subtitle={subtitle} actions={actions} />;
 
-  useEffect(() => {
-    if (range !== "day" && !history[range]) void loadHistory(range);
-  }, [range, history, loadHistory]);
-
-  if (error === "not-yet-generated") {
+  if (notMade) {
     return (
       <PageShell>
-        <PageHeader title="本地" subtitle="你所在城市的市政情报摘要。" />
-        <Panel className="flex items-start gap-3">
-          <AlertCircle className="w-5 h-5 text-warn mt-0.5 shrink-0" />
-          <div>
-            <p className="font-medium text-ink-1">尚未生成摘要。</p>
-            <p className="text-sm text-ink-2 mt-1">
-              首次刷新尚未完成。点击下方立即运行，或等待每日早 6 点的定时任务。
-            </p>
-            <div className="mt-4">
-              <RefreshButton refreshing={refreshing} onClick={refreshNow} />
-            </div>
-          </div>
-        </Panel>
+        {header("Civic intelligence digest for your hometown.")}
+        <NotYetMade action={refreshButton} reason={notMadeReason} note={refreshNote} />
       </PageShell>
     );
   }
-
-  if (error) {
+  if (!digest && qErr) {
     return (
       <PageShell>
-        <PageHeader title="本地" subtitle="你所在城市的市政情报摘要。" />
-        <Panel className="text-sm text-err" style={{ borderColor: "var(--err)" }}>
-          加载摘要出错：{error}
-        </Panel>
+        {header("Civic intelligence digest for your hometown.", refreshButton)}
+        <FeedContext.Provider value={{ onRetry: () => void digestQuery.refetch(), retrying: digestQuery.isFetching, checkedAt: digestQuery.errorUpdatedAt ? new Date(digestQuery.errorUpdatedAt).toISOString() : null }}>
+          <FeedFailed feed="Today's local digest" still="Nothing on this page can be drawn until it reads; Refresh now asks for a new one." detail={plainError(qErr instanceof ApiError ? "The digest answered " + qErr.status : qErr.message) || undefined} />
+        </FeedContext.Provider>
       </PageShell>
     );
   }
-
   if (!digest) {
     return (
       <PageShell>
-        <PageHeader title="本地" subtitle="你所在城市的市政情报摘要。" />
-        <EmptyState title="加载中…" />
+        {header("Civic intelligence digest for your hometown.")}
+        <LocalLoading />
       </PageShell>
     );
   }
 
-  const { meta } = digest;
-  const totalSources = meta.sources_used.length + meta.sources_failed.length;
-  const generatedMs = new Date(meta.generated_at).getTime();
-  const isStale = Number.isFinite(generatedMs) && Date.now() - generatedMs > STALE_AFTER_MS;
-  const hist = range === "day" ? null : history[range];
-
-  const itemsFor = (key: SectionKey): (Item | HistoryItem)[] =>
-    range === "day" ? digest[key].items : (hist?.sections?.[key]?.items ?? []);
-  const statusFor = (key: SectionKey): SourceStatus | undefined =>
-    range === "day" ? digest[key].source_status : undefined;
-
-  const totalItems = SECTIONS.reduce((a, s) => a + itemsFor(s.key).length, 0);
-
-  const sectionTabs: TabSpec<SectionTab>[] = [
-    { id: "all", label: "全部", icon: LayoutGrid, dim: "blue", hint: totalItems || undefined },
-    ...SECTIONS.map((s) => ({
-      id: s.key as SectionTab,
-      label: s.label,
-      icon: s.icon,
-      dim: s.dim,
-      hint: itemsFor(s.key).length || undefined,
-    })),
-  ];
-
+  const summary = digestSummary(digest, now);
+  const notes = feedNotes(digest.meta.errors);
+  const todayKey = digest.meta.generated_at.slice(0, 10);
+  const itemsFor = (k: SectionKey): (Item | HistoryItem)[] => (range === "day" ? digest[k].items : hist?.sections?.[k]?.items ?? []);
+  const counts = Object.fromEntries(SECTION_KEYS.map((k) => [k, itemsFor(k).length])) as Record<SectionKey, number>;
+  const totalItems = SECTION_KEYS.reduce((a, k) => a + counts[k], 0);
+  const rangeLoading = range !== "day" && !hist && rangeQuery.isLoading;
   const coverage =
     range === "day"
-      ? `今日 ${totalItems} 条`
+      ? totalItems + " items today"
       : hist
-        ? `${fmtRangeDate(hist.first_date, hist.window_days)} – ${fmtRangeDate(hist.last_date, hist.window_days)} · ${totalItems} 条 · ${hist.days_covered}/${hist.window_days} 天`
-        : "加载中…";
+        ? fmtRangeDate(hist.first_date, hist.window_days) + " – " + fmtRangeDate(hist.last_date, hist.window_days) + " · " + totalItems + " items · " + hist.days_covered + "/" + hist.window_days + " days covered"
+        : rangeQuery.error ? "this window could not be read" : "loading…";
+  const historyFailed = (q: { error: unknown; refetch: () => unknown; isFetching: boolean; errorUpdatedAt: number }, what: string) =>
+    q.error ? (
+      <FeedContext.Provider value={{ onRetry: () => void q.refetch(), retrying: q.isFetching, checkedAt: q.errorUpdatedAt ? new Date(q.errorUpdatedAt).toISOString() : null }}>
+        <FeedFailed feed={what} still="Today's digest above is unaffected." detail={plainError(q.error instanceof Error ? q.error.message : String(q.error)) || undefined} />
+      </FeedContext.Provider>
+    ) : undefined;
+  const open = (k: SectionKey) => setSection(k);
+  const openKey: SectionKey | null = section === "all" ? null : section;
 
   return (
     <PageShell>
-      <PageHeader
-        title="本地"
-        subtitle={`${meta.city}, ${meta.state} — 市政情报摘要。`}
-        actions={
-          <>
-            <div className="flex items-center gap-2 text-[12px] uppercase tracking-[0.15em] text-ink-3 mono">
-              {meta.zip ? <span>{meta.zip}</span> : null}
-              {meta.county ? (
-                <>
-                  <span className="text-ink-3">·</span>
-                  <span>{meta.county} 县/区</span>
-                </>
-              ) : null}
-              <span className="text-ink-3">·</span>
-              <span>更新于 {relativeTime(meta.generated_at)}</span>
-              <span className="text-ink-3">·</span>
-              <span className="text-ink-2">
-                {meta.sources_used.length}/{totalSources} 来源
-              </span>
-            </div>
-            <RefreshButton refreshing={refreshing} onClick={refreshNow} />
-          </>
-        }
-      />
+      {header(digest.meta.city + (digest.meta.state ? ", " + digest.meta.state : "") + " — civic intelligence digest.", <>{sample && <SampleMark sample={sample} />}<LocalHeaderStats digest={digest} now={now} />{refreshButton}</>)}
+      {refreshNote && <p role="status" className="text-[13.5px] text-ash">{refreshNote}</p>}
+      {summary.stale && <StaleNote digest={digest} now={now} />}
 
-      {isStale ? (
-        <Panel className="flex items-center gap-3 py-3" style={{ borderColor: "var(--warn)" }}>
-          <AlertTriangle className="w-4 h-4 text-warn shrink-0" />
-          <p className="text-sm text-ink-2">
-            此摘要已 <span className="text-ink-1 font-medium">{relativeTime(meta.generated_at)}</span> 未更新 —
-            每日早 6 点的任务可能未执行。请检查 Assistant 标签页的 cron 面板，或立即刷新。
-          </p>
-        </Panel>
-      ) : null}
-
-      {/* WHEN — segmented control, visually distinct from the section pills */}
-      <div className="flex items-center justify-between flex-wrap gap-3">
-        <TimePicker value={range} onChange={setRange} />
-        <span className="text-[12px] uppercase tracking-[0.15em] text-ink-3 mono tabular-nums">{coverage}</span>
+      <SampledScope sample={sample}>
+      {/* The answer first: what today's digest holds, and whether its sources answered */}
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] gap-6 items-stretch">
+        <TodayHero digest={digest} now={now} onOpen={open} />
+        <SourcesPanel digest={digest} now={now} />
       </div>
 
-      {/* WHAT — section pill tabs */}
-      <TabBar tabs={sectionTabs} active={section} onChange={setSection} />
+      {/* When it happened: the month as lanes, the year as a grid */}
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] gap-6 items-stretch">
+        <RecentLanes month={month} now={now} onOpen={open} failed={historyFailed(monthQuery, "The last month of digests")} />
+        <YearGrid year={year} now={now} failed={historyFailed(yearQuery, "The year of digests")} />
+      </div>
 
-      {section === "all" ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-          {SECTIONS.map((s) => (
-            <SectionCard
-              key={s.key}
-              section={s}
-              items={itemsFor(s.key)}
-              status={statusFor(s.key)}
-              emptyText={range !== "day" && !hist ? "加载历史…" : s.emptyHint}
-              showAbsoluteDates={range === "month" || range === "year"}
-              daysWithData={range === "day" ? undefined : hist?.sections?.[s.key]?.days_with_data}
-              onOpen={() => setSection(s.key)}
-            />
-          ))}
-        </div>
-      ) : (
-        <SectionDetail
-          section={SECTION_BY_KEY[section]}
-          items={itemsFor(section)}
-          status={statusFor(section)}
-          range={range}
+      {/* Every section, by range */}
+      <section data-region="browse" className="flex flex-col gap-4 min-w-0">
+        <TabBar
+          tabs={RANGE_TABS}
+          active={range}
+          onChange={setRange}
+          // The browse band carries its own small Sample mark, so the sample stays named after scrolling past the top (Pulse ISA F67).
+          right={<span className="flex items-center gap-3 min-w-0">{sample && <SampleMark sample={sample} compact />}<span className="hidden sm:inline font-mono text-[12.5px] text-pewter tabular-nums">{coverage}</span></span>}
         />
-      )}
-
-      {/* Errors (day view only — history views aggregate many runs) */}
-      {range === "day" && section === "all" && meta.errors.length > 0 ? (
-        <details className="text-xs text-ink-3 mono">
-          <summary className="cursor-pointer hover:text-ink-2 uppercase tracking-[0.18em]">
-            {meta.errors.length} 个来源错误
-          </summary>
-          <ul className="mt-3 space-y-1 pl-4">
-            {meta.errors.map((e, i) => (
-              <li key={i}>{e}</li>
-            ))}
-          </ul>
-        </details>
-      ) : null}
+        <p className="sm:hidden font-mono text-[12.5px] text-pewter">{coverage}</p>
+        <SectionPicker active={section} counts={counts} total={totalItems} onChange={setSection} />
+        {openKey === null ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-6 items-stretch">
+            {SECTION_KEYS.map((k) => {
+              const earlier = (month?.sections?.[k]?.items ?? []).filter((it) => it.digest_date !== todayKey);
+              const items = itemsFor(k);
+              return (
+                <SectionCard
+                  key={k}
+                  k={k}
+                  rows={range === "day" ? cardRows(digest[k].items, earlier, CARD_ROWS) : cardRows(items, [], CARD_ROWS)}
+                  count={items.length}
+                  range={range}
+                  status={range === "day" ? digest[k].source_status : undefined}
+                  daysWithData={range === "day" ? undefined : hist?.sections?.[k]?.days_with_data}
+                  spark={dayBins(month?.sections?.[k]?.items ?? digest[k].items, 30, now)}
+                  loading={rangeLoading}
+                  now={now}
+                  onOpen={() => open(k)}
+                />
+              );
+            })}
+          </div>
+        ) : (
+          <SectionDetail
+            key={openKey + range}
+            k={openKey}
+            items={itemsFor(openKey)}
+            range={range}
+            status={range === "day" ? digest[openKey].source_status : undefined}
+            daysWithData={range === "day" ? undefined : hist?.sections?.[openKey]?.days_with_data}
+            month={month}
+            notes={notes.filter((n) => n.section === openKey)}
+            now={now}
+          />
+        )}
+      </section>
+      </SampledScope>
     </PageShell>
   );
 }

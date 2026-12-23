@@ -1,4 +1,7 @@
 #!/usr/bin/env bun
+/**
+ * @version 1.0.0.10
+ */
 // Normalize env path vars Claude Code may inject unexpanded — literal $HOME/${HOME}
 // in LIFEOS_DIR/LIFEOS_CONFIG_DIR/PROJECTS_DIR resolves to a shadow dir (#1404 / PR #1451, author jbmml).
 for (const __k of ["LIFEOS_DIR", "LIFEOS_CONFIG_DIR", "PROJECTS_DIR"]) {
@@ -28,6 +31,7 @@ import { readFileSync, readdirSync, existsSync, writeFileSync, renameSync, mkdir
 import { join } from "path";
 import { homedir } from "node:os";
 import { execFileSync } from "node:child_process";
+import { getClaudeDir, getLifeosDir } from "./Paths"; // public issue #1974 @sabo961, PR #1918 @PigLardLord
 
 // Normalize env path vars that Claude Code injects without shell expansion (LifeOS#1404)
 for (const k of ["LIFEOS_DIR", "LIFEOS_CONFIG_DIR", "PROJECTS_DIR"]) {
@@ -36,16 +40,19 @@ for (const k of ["LIFEOS_DIR", "LIFEOS_CONFIG_DIR", "PROJECTS_DIR"]) {
 }
 
 const HOME = process.env.HOME ?? process.env.USERPROFILE ?? homedir();
-const LIFEOS_DIR = process.env.LIFEOS_DIR || join(HOME, ".claude", "LIFEOS");
+const LIFEOS_DIR = getLifeosDir();
 const CACHE_DIR = join(LIFEOS_DIR, "USER", "CACHE");
 export const EVIDENCE_CACHE_PATH = join(CACHE_DIR, "state-evidence.json");
 
 const OURA_DIR = join(LIFEOS_DIR, "USER", "HEALTH", "DATA", "oura");
+const APPLE_DIR = join(LIFEOS_DIR, "USER", "HEALTH", "DATA", "apple");
 const HEALTH_CURRENT = join(LIFEOS_DIR, "USER", "HEALTH", "current.json");
 const CONDUIT_DIR = join(LIFEOS_DIR, "USER", "CONDUIT", "daily");
 const WORK_STATE = join(LIFEOS_DIR, "MEMORY", "STATE", "work.json");
 const EXPENSES = join(LIFEOS_DIR, "USER", "FINANCES", "expenses.json");
-const REPO_DIR = join(HOME, ".claude");
+const STRIPE_MRR = join(LIFEOS_DIR, "USER", "FINANCES", "stripe-mrr.json");
+const CASHFLOW = join(LIFEOS_DIR, "USER", "FINANCES", "cashflow.json");
+const REPO_DIR = getClaudeDir();
 
 // ---------- types ----------
 
@@ -184,8 +191,7 @@ interface OuraDay {
 /**
  * True resting HR for a day: Oura's lowest_heart_rate from the raw sleep
  * periods (long_sleep preferred). Distinct from avg_sleep_hr — average HR
- * DURING sleep runs systematically higher than RHR, and conflating the two
- * was the apples-to-oranges Max flagged (2026-08-11 review, finding 1).
+ * during sleep can run higher than resting heart rate. Compare each measurement against its own baseline.
  */
 function restingHr(m: OuraDay["metrics"]): number | null {
   const periods = m?.raw?.sleep ?? [];
@@ -198,14 +204,53 @@ function restingHr(m: OuraDay["metrics"]): number | null {
   return Math.min(...pool.map((p) => p.lowest_heart_rate as number));
 }
 
+/** One Apple Health day file (healthsync/store.ts, apple.ts): the same wrapper as an Oura
+ *  day but different metric keys, the ones Pulse's appleFill reads. */
+interface AppleDay {
+  metrics?: {
+    sleep_hours?: number | null;
+    steps?: number | null;
+    resting_hr?: number | null;
+    hrv_ms?: number | null;
+  };
+}
+
+/**
+ * Shape an Apple day like an Oura day so one aggregation serves both. Only the
+ * four keys Apple measures are mapped; efficiency, sleep HR, scores and readiness
+ * stay absent, so those aggregates are null rather than borrowed. Apple's HRV is
+ * SDNN and Oura's is rMSSD, so the two are never mixed: this runs only when Oura
+ * has no day files (public issue #2178, @jacobo-ortiz).
+ */
+function appleAsOuraDay(a: AppleDay): OuraDay {
+  const m = a.metrics ?? {};
+  const rhr = typeof m.resting_hr === "number" ? m.resting_hr : null;
+  return {
+    metrics: {
+      sleep_duration_h: m.sleep_hours ?? null,
+      steps: m.steps ?? null,
+      avg_sleep_hrv: m.hrv_ms ?? null,
+      ...(rhr !== null ? { raw: { sleep: [{ type: "long_sleep", lowest_heart_rate: rhr }] } } : {}),
+    },
+  };
+}
+
 interface HealthCurrent {
-  sources?: Record<string, { status?: string; lastError?: string | null; note?: string }>;
+  sources?: Record<string, { status?: string; lastError?: string | null; note?: string; lastSuccess?: string | null }>;
 }
 
 export function gatherHealth(now: Date = new Date()): DomainEvidence {
-  const days = readDayFiles<OuraDay>(OURA_DIR);
+  const ouraDays = readDayFiles<OuraDay>(OURA_DIR);
+  const appleDays = readDayFiles<AppleDay>(APPLE_DIR);
+  // Oura wins whenever it has day files; Apple fills the metrics only on an
+  // install with no Oura (public issue #2178, @jacobo-ortiz).
+  const useApple = ouraDays.length === 0 && appleDays.length > 0;
+  const days: Array<{ day: string; data: OuraDay }> = useApple
+    ? appleDays.map((d) => ({ day: d.day, data: appleAsOuraDay(d.data) }))
+    : ouraDays;
   const sources: SourceStatus[] = [];
   const metrics: Record<string, MetricValue> = {};
+  metrics.health_metric_source = ouraDays.length ? "oura" : useApple ? "apple" : null;
 
   if (days.length === 0) {
     sources.push(unavailable("oura", "no oura day files"));
@@ -248,22 +293,29 @@ export function gatherHealth(now: Date = new Date()): DomainEvidence {
     metrics.newest_observation = days[days.length - 1].day;
     metrics.oldest_observation_30d = window30.length ? window30[0].day : null;
 
-    sources.push(liveness("oura", days[days.length - 1].day, 3, now));
+    sources.push(useApple ? unavailable("oura", "no oura day files") : liveness("oura", days[days.length - 1].day, 3, now));
   }
 
   const current = readJson<HealthCurrent>(HEALTH_CURRENT);
   for (const id of ["apple", "eightsleep", "function"]) {
     const entry = current?.sources?.[id];
     if (!entry) {
-      sources.push(unavailable(id, "not present in health current.json"));
+      // An Apple-only install (AppleHealthImport) has day files and no sync record.
+      sources.push(id === "apple" && appleDays.length
+        ? liveness("apple", appleDays[appleDays.length - 1].day, 3, now)
+        : unavailable(id, "not present in health current.json"));
       continue;
     }
-    sources.push({
-      id,
-      status: "dead",
-      last_observation: null,
-      reason: entry.status ?? entry.lastError ?? entry.note ?? "unknown",
-    });
+    // Liveness comes from the sync record, the way oura gets it from its day
+    // files; it was hardcoded "dead" for every entry, ok ones included
+    // (public issue #2178, @jacobo-ortiz).
+    if (entry.status === "ok" && entry.lastSuccess) {
+      sources.push(liveness(id, entry.lastSuccess.slice(0, 10), 3, now));
+    } else if (entry.status === "failed") {
+      sources.push({ id, status: "dead", last_observation: entry.lastSuccess?.slice(0, 10) ?? null, reason: entry.lastError ?? "sync failed" });
+    } else {
+      sources.push(unavailable(id, entry.status ?? entry.note ?? entry.lastError ?? "unknown"));
+    }
   }
 
   return { metrics, sources };
@@ -391,13 +443,15 @@ export function gatherWork(now: Date = new Date()): DomainEvidence {
     metrics.phases_14d = phases;
 
     const newest = aged.length ? Math.min(...aged.map((x) => x.age)) : null;
+    // The newest session's updatedAt, as a local calendar day like the other sources.
+    const newestMs = aged.length ? Math.max(...aged.map((x) => Date.parse(x.s.updatedAt as string))) : null;
     sources.push(
-      newest === null
+      newest === null || newestMs === null
         ? unavailable("work-registry", "no sessions with a parseable updatedAt")
         : {
             id: "work-registry",
             status: newest <= 7 ? "live" : "stale",
-            last_observation: null,
+            last_observation: todayISO(new Date(newestMs)),
             ...(newest > 7 ? { reason: `${newest}d since last session update` } : {}),
           },
     );
@@ -499,6 +553,36 @@ export function gatherMoney(now: Date = new Date()): DomainEvidence {
   metrics.oldest_observation_30d = updated;
 
   sources.push(liveness("expenses", updated, 14, now));
+
+  // Revenue side (issue #915): StripeMrrSnapshot.ts writes this file — daily in the
+  // delta-daily workflow's evidence step, on demand otherwise. This gather stays local-only;
+  // the network leg lives in the snapshot tool, and a stale snapshot is marked
+  // stale by liveness rather than read as a live signal.
+  interface MrrSnapshot { updated?: string; mrr_usd?: number; active_subscriptions?: number }
+  const mrr = readJson<MrrSnapshot>(STRIPE_MRR);
+  if (mrr && typeof mrr.mrr_usd === "number") {
+    metrics.stripe_mrr_usd = round(mrr.mrr_usd);
+    metrics.stripe_active_subscriptions = mrr.active_subscriptions ?? null;
+    sources.push(liveness("stripe_mrr", mrr.updated ?? null, 3, now));
+  } else {
+    metrics.stripe_mrr_usd = null;
+    metrics.stripe_active_subscriptions = null;
+    sources.push(unavailable("stripe_mrr", "stripe-mrr.json missing — run LIFEOS/TOOLS/StripeMrrSnapshot.ts"));
+  }
+
+  // Read cashflow.json, a statement summary supplied by the install's books integration.
+  // Statements arrive monthly, so liveness tolerates 45 days.
+  interface Cashflow { updated?: string; latest?: { month: string; ending_balance: number } | null; bank_months?: unknown[] }
+  const cf = readJson<Cashflow>(CASHFLOW);
+  if (cf && cf.latest) {
+    metrics.bank_latest_month = cf.latest.month;
+    metrics.bank_ending_balance = cf.latest.ending_balance;
+    sources.push(liveness("statement_cashflow", cf.updated ?? null, 45, now));
+  } else {
+    metrics.bank_latest_month = null;
+    metrics.bank_ending_balance = null;
+    sources.push(unavailable("statement_cashflow", "cashflow.json missing — write it from your bank statements (no parser ships)"));
+  }
   return { metrics, sources };
 }
 

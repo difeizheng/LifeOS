@@ -12,20 +12,11 @@
  */
 
 import { existsSync } from "fs";
-import { inference } from "../../../LIFEOS/TOOLS/Inference.ts";
+import { analyzeWindow, type EditDecision } from "./AnalyzeWindow.ts";
 
 interface Chunk {
   text: string;
   timestamp: [number, number | null];
-}
-
-interface EditDecision {
-  type: string;
-  start: number;
-  end: number;
-  reason: string;
-  context: string;
-  confidence: number;
 }
 
 const args = process.argv.slice(2);
@@ -45,7 +36,7 @@ if (!existsSync(inputFile)) {
 }
 
 const outFile =
-  outputPath || inputFile.replace(/\.transcript\.json$/, ".edits.json").replace(/\.json$/, ".edits.json");
+  outputPath || inputFile.replace(/(\.transcript)?\.json$/, ".edits.json");
 
 console.log(`Analyzing: ${inputFile}`);
 console.log(`Mode: ${aggressive ? "aggressive" : "standard"}`);
@@ -100,6 +91,7 @@ console.log(`Found ${pauseEdits.length} long pauses (>${pauseThreshold}s)`);
 const WINDOW_SIZE = 750;
 const OVERLAP = 150;
 const allEdits: EditDecision[] = [...pauseEdits];
+const failedWindows: number[] = [];
 
 // Build text windows with timestamp markers
 function buildWindow(startIdx: number, endIdx: number): string {
@@ -154,7 +146,7 @@ Classify problematic sections. Return a JSON array of edits. Each edit has:
 
 **CUT_EDIT_MARKER**: Speaker says "edit" as a verbal cue to mark cut points. Cut the word "edit" and any surrounding pause. This is the HIGHEST PRIORITY — these are explicit instructions from the speaker to cut here.
 
-**CUT_REDO_TAKE**: Speaker delivers a complete idea, pauses (often 3+ seconds), then redelivers the SAME IDEA more clearly. Cut the earlier delivery; keep the cleaner second take. Look for: same key terms or phrases appearing twice in a row separated by a pause, with the second version more polished or complete. This is multi-sentence in scope, NOT a single-word stutter. Example: "as we move through the four through the four tiers... [pause]... You've got awareness, activation, alignment, and then actualization." → cut the first attempt; keep the clean enumeration. Be DECISIVE here — multi-take retakes are a strong signal the speaker wants the second take. High confidence (≥0.8) when the same proper-noun list or key phrase reappears within ~30 seconds.
+**CUT_REDO_TAKE**: Speaker delivers a complete idea, pauses (often 3+ seconds), then redelivers the SAME IDEA more clearly. Cut the earlier delivery; keep the cleaner second take. Look for: same key terms or phrases appearing twice in a row separated by a pause, with the second version more polished or complete. This is multi-sentence in scope, NOT a single-word stutter. Example: "as we go through the three through the three stages... [pause]... You've got planning, building, and then shipping." → cut the first attempt; keep the clean enumeration. Be DECISIVE here — multi-take retakes are a strong signal the speaker wants the second take. High confidence (≥0.8) when the same proper-noun list or key phrase reappears within ~30 seconds.
 
 **CUT_STUTTER**: Unintentional word repetition like "the the", "I I", "with, with". NOT emphatic repetition like "very very important" or "many many people".
 
@@ -166,9 +158,9 @@ Classify problematic sections. Return a JSON array of edits. Each edit has:
 
 ## What to KEEP
 
-- Intentional parallel structures: "Here's the tools. Here's the decisions. Here's the sign-offs."
+- Intentional parallel structures: "We checked the labels. We checked the seals. We checked the dates."
 - Emphatic repetition: "massive, massive reduction", "really, really important"
-- Rhetorical lists: "You're the best trainer. You're the best coach."
+- Rhetorical lists: "You drew the map. You marked the trail."
 - Natural discourse markers in flowing speech
 - "blah blah blah" (intentional shorthand)
 - "I mean" when used naturally in a flowing sentence${aggressiveInstructions}
@@ -198,28 +190,13 @@ for (let windowStart = 0; windowStart < chunks.length; windowStart += WINDOW_SIZ
   );
 
   try {
-    const result = await inference({
-      systemPrompt,
-      userPrompt: `Analyze this transcript section and return the JSON array of edits:\n\n${windowText}`,
-      level: "medium",
-      timeout: 240_000,
-    });
-
-    if (!result.success) {
-      console.error(`\n  Inference error: ${result.error}`);
+    const analyzed = await analyzeWindow(systemPrompt, windowText);
+    if ("error" in analyzed) {
+      console.error(`\n  Window ${windowNum} failed: ${analyzed.error}`);
+      failedWindows.push(windowNum);
       continue;
     }
-
-    const text = result.output || "[]";
-
-    let edits: EditDecision[];
-    try {
-      const jsonMatch = text.match(/\[[\s\S]*\]/);
-      edits = jsonMatch ? JSON.parse(jsonMatch[0]) : [];
-    } catch {
-      console.error(` parse error`);
-      continue;
-    }
+    const edits = analyzed.edits;
 
     // Deduplicate against existing edits (from overlap regions)
     let added = 0;
@@ -236,7 +213,13 @@ for (let windowStart = 0; windowStart < chunks.length; windowStart += WINDOW_SIZ
     console.log(` ${added} edits`);
   } catch (err) {
     console.error(` error: ${err}`);
+    failedWindows.push(windowNum);
   }
+}
+
+if (failedWindows.length > 0) {
+  console.error(`\n${failedWindows.length} of ${totalWindows} windows failed (${failedWindows.join(", ")}); their edits are missing, so no edit list was written. Re-run the analysis.`);
+  process.exit(1);
 }
 
 // ===== Phase 3: Sort and merge overlapping edits =====

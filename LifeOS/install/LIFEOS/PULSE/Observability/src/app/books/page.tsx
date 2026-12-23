@@ -1,88 +1,63 @@
 "use client";
-
-import { useEffect, useState } from "react";
-import { BookOpen, Star } from "lucide-react";
-import { PageShell, PageHeader, Panel, PanelHeader, Pill, EmptyState } from "@/components/ui/chrome";
-
-/**
- * Books tab — {{PRINCIPAL_NAME}}'s favorite books. Zero data in this component; it fetches
- * /api/books (which reads USER/BOOKS.md) and renders it. Data/code separated.
- */
-
-interface Book {
-  title: string;
-  author?: string;
-  year?: number;
-  rating?: number;
-  themes?: string[];
-  canonical?: boolean;
-}
-interface Group { category: string; books: Book[] }
-interface BooksData { count: number; lastUpdated: string | null; groups: Group[] }
+// /books: the principal's favourite books (Pulse ISA F44, ISC-863). The views are in BooksViews.tsx and take their
+// data as props; this page only reads GET /api/books (which reads the books list) and mounts them.
+import { BookOpen } from "lucide-react";
+import { useApi } from "@/lib/api";
+import SampleMark from "@/components/SampleMark";
+import { partSample } from "@/lib/samples";
+import { PageShell, PageHeader } from "@/components/ui/chrome";
+import { FeedContext, FeedFailed, plainError } from "@/app/today/sections";
+import { cleanBooks, cleanLibrary, summarize } from "./booksData";
+import { BooksBody, BooksHeaderStats, BooksLoading, ReadingListSection } from "./BooksViews";
 
 export default function BooksPage() {
-  const [data, setData] = useState<BooksData | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    fetch("/api/books")
-      .then((r) => r.json())
-      .then(setData)
-      .catch((e) => setError(String(e)));
-  }, []);
+  const books = useApi<unknown>("/api/books");
+  const data = books.data ? cleanBooks(books.data) : null;
+  const summary = data ? summarize(data) : null;
+  const library = books.data ? cleanLibrary(books.data) : null;
+  // A part never set up arrives filled from the shipped sample (Pulse ISA F67): each draws under its own mark, and the
+  // subtitle's counts, which read as the reader's own, leave a sampled part out.
+  const favSample = partSample(books.data, "favorites");
+  const libSample = partSample(books.data, "library");
+  const ownLibrary = libSample ? null : library;
+  const ownFavs = favSample ? null : data;
 
   const subtitle =
-    "收藏书籍 — 值得重读的佳作。" +
-    (data?.count ? ` ${data.count} 本已追踪。` : "") +
-    (data?.lastUpdated ? ` 更新于 ${data.lastUpdated}。` : "");
+    "Favorite books, and every book read." +
+    (ownLibrary?.count ? ` ${ownLibrary.count.toLocaleString()} read, ` : " ") +
+    (ownFavs?.count ? `${ownFavs.count} favorites.` : "") +
+    (ownFavs?.lastUpdated ? ` Updated ${ownFavs.lastUpdated}.` : "");
 
   return (
-    <PageShell className="max-w-[1100px]">
-      <PageHeader icon={BookOpen} title="Books" subtitle={subtitle} />
-
-      {error && <div className="text-warn text-sm">无法访问 Books API：{error}</div>}
-      {!data && !error && <div className="text-ink-3 text-sm">加载中…</div>}
-      {data && data.groups.length === 0 && !error && (
-        <EmptyState icon={BookOpen} title="暂无书籍" hint="将书籍添加到 USER/BOOKS.md 以填充此页面。" />
+    <PageShell>
+      <PageHeader
+        icon={BookOpen}
+        title="Books"
+        subtitle={subtitle}
+        actions={data && summary ? (
+          <span className="flex flex-wrap items-center gap-x-4 gap-y-2 min-w-0">
+            {favSample && <SampleMark sample={favSample} />}
+            <BooksHeaderStats summary={summary} lastUpdated={data.lastUpdated} now={Date.now()} />
+          </span>
+        ) : undefined}
+      />
+      {books.error && (
+        <FeedContext.Provider value={{
+          onRetry: () => void books.refetch(),
+          retrying: books.isFetching,
+          checkedAt: books.errorUpdatedAt ? new Date(books.errorUpdatedAt).toISOString() : null,
+        }}>
+          <FeedFailed
+            feed="Your book list"
+            still={data ? "The list below is the one last read." : "Nothing else on this page depends on it, so the shelf stays empty until it reads."}
+            detail={plainError(books.error.message) || undefined}
+          />
+        </FeedContext.Provider>
       )}
-
-      {data?.groups.map((g) => (
-        <section key={g.category} className="flex flex-col gap-3">
-          <PanelHeader title={g.category} />
-          <div className="grid gap-3 sm:grid-cols-2">
-            {g.books.map((b, i) => (
-              <Panel key={`${b.title}-${i}`} hover className="p-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="text-ink-1 font-medium flex items-start gap-1.5">
-                      {b.canonical && (
-                        <Star className="w-3.5 h-3.5 shrink-0 mt-1" style={{ color: "var(--money)" }} fill="currentColor" />
-                      )}
-                      <span>{b.title}</span>
-                    </div>
-                    <div className="text-ink-2 text-sm mt-0.5">
-                      {b.author}
-                      {b.year ? ` · ${b.year}` : ""}
-                    </div>
-                  </div>
-                  {typeof b.rating === "number" && (
-                    <span className="shrink-0 font-semibold tabular-nums text-sm" style={{ color: "var(--accent-blue)" }}>
-                      {b.rating}/10
-                    </span>
-                  )}
-                </div>
-                {b.themes && b.themes.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 mt-2">
-                    {b.themes.map((t) => (
-                      <Pill key={t} dim="neutral">{t}</Pill>
-                    ))}
-                  </div>
-                )}
-              </Panel>
-            ))}
-          </div>
-        </section>
-      ))}
+      {!data && !books.error && <BooksLoading />}
+      {data && <a href="#read" className="self-start -mt-2 text-[13px] font-semibold text-ash hover:text-halo">Jump to every book read ↓</a>}
+      {data && <BooksBody data={data} sampled={!!favSample} />}
+      {books.data !== undefined && !books.error && <ReadingListSection library={library} sample={libSample} />}
     </PageShell>
   );
 }

@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 /**
+ * @version 1.0.7.5
  * CreateUpdate - Create new system update files with the new schema
  *
  * Usage:
@@ -9,21 +10,25 @@
  * Options:
  *   --title, -t         Update title (required, 4-8 words)
  *   --significance, -s  Significance: critical|major|moderate|minor|trivial
- *   --change-type, -c   Change type: skill_update|structure_change|doc_update|hook_update|workflow_update|config_update|tool_update|multi_area
+ *   --change-type, -c   Change type: skill_update|structure_change|doc_update|hook_update|intent_update|config_update|tool_update|multi_area
  *   --purpose, -p       Why was this change made
  *   --improvement, -i   What should be better as a result
  *   --files, -f         Comma-separated list of affected files
  *   --stdin             Accept full input as JSON via stdin (for automation)
  */
 
-import { writeFile, mkdir, readFile } from "fs/promises";
-import { join } from "path";
+import { mkdir, readFile } from "fs/promises";
+import { existsSync, realpathSync } from "fs";
+import { join, resolve, dirname, sep } from "path";
 import { parseArgs } from "util";
-import { homedir } from "node:os";
+import { invariant } from "./Invariant";
+import { uniKey } from "./lib/UnicodeKey";
+import { assertSafeDestination, UnsafeDestinationError, writeFileNoFollow } from "./lib/NoFollowWrite";
+import { getLifeosDir } from "./Paths"; // public issue #1974 @sabo961, PR #1918 @PigLardLord
 
 // LIFEOS_DIR already IS .../LIFEOS — fallback must match UpdateIndex.ts, else the
-// two tools fork the registry in a bare environment (found 2026-07-19 Ledger unification).
-const LIFEOS_DIR = process.env.LIFEOS_DIR || `${homedir()}/.claude/LIFEOS`;
+// two tools fork the registry in a bare environment.
+const LIFEOS_DIR = getLifeosDir();
 const UPDATES_DIR = join(LIFEOS_DIR, "MEMORY/SYSTEMUPDATES");
 const INDEX_PATH = join(UPDATES_DIR, "INDEX.md");
 
@@ -37,6 +42,7 @@ type ChangeType =
   | 'structure_change'
   | 'doc_update'
   | 'hook_update'
+  | 'intent_update'
   | 'workflow_update'
   | 'config_update'
   | 'tool_update'
@@ -48,6 +54,7 @@ const VALID_CHANGE_TYPES: ChangeType[] = [
   'structure_change',
   'doc_update',
   'hook_update',
+  'intent_update',
   'workflow_update',
   'config_update',
   'tool_update',
@@ -86,15 +93,58 @@ function validateTitle(title: string): { valid: boolean; error?: string } {
 // ============================================================================
 
 function kebabCase(str: string): string {
-  return str
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+  return uniKey(str, { max: Number.MAX_SAFE_INTEGER, fallback: "" }); // non-Latin titles keep a hash suffix (public discussion #3107)
+}
+
+/** A double-quoted YAML scalar: backslash and double quote escaped. Callers refuse line breaks first. public issue #2657, @rain77-work */
+export function yamlQuoted(s: string): string {
+  invariant(!hasLineBreak(s), "a frontmatter value contains a line break");
+  return `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+}
+
+/** A line break in a frontmatter value would start a new key (a forged `upgrade_id:`); such values are refused. */
+export function hasLineBreak(s: unknown): boolean {
+  return typeof s === "string" && /[\r\n\u2028\u2029\u0085]/.test(s);
 }
 
 function generateTimestamp(): string {
   const now = new Date();
   return now.toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+/**
+ * A --timestamp override must be a canonical UTC ISO instant (2026-10-13T08:00:00Z,
+ * optional .mmm). The year and month are used as directory names, so anything
+ * else (`../..`, separators, NUL) is refused before any path is built.
+ */
+export function validateTimestamp(timestamp: string): { valid: true } | { valid: false; error: string } {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,3})?Z$/.exec(timestamp);
+  if (!m) return { valid: false, error: `timestamp must be canonical ISO UTC like 2026-10-13T08:00:00Z, got ${JSON.stringify(timestamp.slice(0, 80))}` };
+  const d = new Date(timestamp);
+  if (Number.isNaN(d.getTime()) || d.getUTCFullYear() !== Number(m[1]) || d.getUTCMonth() + 1 !== Number(m[2]) || d.getUTCDate() !== Number(m[3])) {
+    return { valid: false, error: `timestamp is not a real calendar instant: ${timestamp}` };
+  }
+  return { valid: true };
+}
+
+/**
+ * Directory for an update's year/month under `updatesDir`, proven to stay inside
+ * it (realpath of the deepest existing ancestor, so a symlinked component cannot
+ * redirect the write). Throws on escape; creates nothing.
+ */
+export function confinedUpdateDir(updatesDir: string, year: string, month: string): string {
+  invariant(/^\d{4}$/.test(year) && /^\d{2}$/.test(month), `update dir parts are not YYYY/MM: ${year}/${month}`);
+  const lexRoot = resolve(updatesDir);
+  const target = resolve(lexRoot, year, month);
+  if (!target.startsWith(lexRoot + sep)) throw new Error(`update path escapes the update directory: ${target}`);
+  let probe = target;
+  while (!existsSync(probe) && probe !== lexRoot && probe !== dirname(probe)) probe = dirname(probe);
+  if (existsSync(probe)) {
+    const realProbe = realpathSync(probe);
+    const realRoot = existsSync(lexRoot) ? realpathSync(lexRoot) : lexRoot;
+    if (realProbe !== realRoot && !realProbe.startsWith(realRoot + sep)) throw new Error(`update path resolves outside the update directory via a symlink: ${target}`);
+  }
+  return target;
 }
 
 function timestampForFilename(timestamp: string): string {
@@ -118,8 +168,39 @@ async function prependToIndex(
   significance: SignificanceLabel,
   changeType: ChangeType
 ): Promise<void> {
+  // Entry line format is shared with the seeded file below. The invariant sits
+  // OUTSIDE the fail-soft try so a violation fails loud instead of becoming a
+  // warning (PREFERENCES § Code invariants).
+  invariant(/^\d{4}-\d{2}-\d{2}/.test(timestamp), `ledger timestamp is not ISO-dated: ${timestamp}`);
+  const newEntry = `${timestamp} | ${title} | ${significance} | ${changeType}`;
   try {
-    const indexContent = await readFile(INDEX_PATH, "utf-8");
+    // The index is read and written only as a regular file inside the updates dir: a symlink planted at
+    // INDEX.md is refused, never read from or written through.
+    assertSafeDestination(INDEX_PATH, UPDATES_DIR);
+    let indexContent: string;
+    try {
+      indexContent = await readFile(INDEX_PATH, "utf-8");
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+      // Nothing else mints INDEX.md, so a fresh install's first ledger entry
+      // seeds it instead of warning and moving on. public issue #1954, @pybe
+      writeFileNoFollow(INDEX_PATH, [
+        "# System Updates Index",
+        "",
+        "Quick reference: one line per update. **Most recent at top.**",
+        "",
+        "---",
+        "",
+        newEntry,
+        "",
+        "---",
+        "",
+        "**Total:** 1 updates",
+        "",
+      ].join("\n"), { root: UPDATES_DIR });
+      console.log(`Created INDEX.md with its first entry`);
+      return;
+    }
     const lines = indexContent.split("\n");
 
     // Find the line after "---" (the separator after the header)
@@ -136,9 +217,6 @@ async function prependToIndex(
       return;
     }
 
-    // Create the new entry line with new format
-    const newEntry = `${timestamp} | ${title} | ${significance} | ${changeType}`;
-
     lines.splice(insertIndex, 0, newEntry);
 
     // Update the total count at the bottom
@@ -147,9 +225,10 @@ async function prependToIndex(
       (match, count) => `**Total:** ${parseInt(count) + 1} updates`
     );
 
-    await writeFile(INDEX_PATH, updatedContent);
+    writeFileNoFollow(INDEX_PATH, updatedContent, { root: UPDATES_DIR });
     console.log(`Prepended entry to INDEX.md`);
   } catch (error) {
+    if (error instanceof UnsafeDestinationError) throw error; // a planted link is reported loud, never a warning
     console.warn(`Could not update INDEX.md: ${error}`);
   }
 }
@@ -211,6 +290,7 @@ interface ContentOptions {
   integrity_work: IntegrityWork;
   narrative?: NarrativeData;           // Legacy format
   verbose_narrative?: VerboseNarrative; // New verbose format
+  escape_replay?: string;              // EscapeReplay.formatSection: recorded escapes replayed against this change
 }
 
 function generateContent(options: ContentOptions): string {
@@ -228,35 +308,37 @@ function generateContent(options: ContentOptions): string {
     integrity_work,
     narrative,
     verbose_narrative,
+    escape_replay,
   } = options;
 
   // Use verbose narrative if available, otherwise fall back to legacy
   const vn = verbose_narrative;
   const n = narrative;
 
-  // Build YAML frontmatter
+  // Build YAML frontmatter. Free-text values are double-quoted YAML scalars with `\` and `"` escaped, so a quote
+  // cannot end the value early; line breaks are refused before this point. public issue #2657, @rain77-work
   const frontmatter = [
     "---",
     `id: "${id}"`,
     `timestamp: "${timestamp}"`,
-    `title: "${title}"`,
+    `title: ${yamlQuoted(title)}`,
     `significance: "${significance}"`,
     `change_type: "${change_type}"`,
-    ...(version ? [`version: "${version}"`] : []),
-    ...(upgrade_id ? [`upgrade_id: "${upgrade_id}"`] : []),
+    ...(version ? [`version: ${yamlQuoted(version)}`] : []),
+    ...(upgrade_id ? [`upgrade_id: ${yamlQuoted(upgrade_id)}`] : []),
     "files_affected:",
   ];
 
   if (files.length > 0) {
     for (const file of files) {
-      frontmatter.push(`  - "${file}"`);
+      frontmatter.push(`  - ${yamlQuoted(file)}`);
     }
   } else {
     frontmatter.push('  - "path/to/file"');
   }
 
   const confidence = vn?.confidence || n?.confidence || 'medium';
-  frontmatter.push(`inference_confidence: "${confidence}"`);
+  frontmatter.push(`inference_confidence: ${yamlQuoted(confidence)}`);
   frontmatter.push("---");
 
   // Significance badge
@@ -344,20 +426,8 @@ ${expected_improvement || '*New behavior matches the changes made below.*'}`;
     changesSection += '\n- *No files recorded*';
   }
 
-  // Add integrity info if meaningful
-  if (integrity_work.references_found > 0 || integrity_work.locations_checked.length > 0) {
-    changesSection += `
-
-### Integrity Check
-- **References Found:** ${integrity_work.references_found}
-- **References Updated:** ${integrity_work.references_updated}`;
-    if (integrity_work.locations_checked.length > 0) {
-      changesSection += `\n- **Locations Checked:** ${integrity_work.locations_checked.slice(0, 5).map(l => `\`${l}\``).join(', ')}`;
-      if (integrity_work.locations_checked.length > 5) {
-        changesSection += ` and ${integrity_work.locations_checked.length - 5} more`;
-      }
-    }
-  }
+  // No "Integrity Check" section: nothing computes references found/updated, and a
+  // stored number nobody computed reads as a verification. public issue #2507, @drpaulobernardy
 
   // === GOING FORWARD ===
   let goingForwardSection = "";
@@ -428,7 +498,7 @@ ${goingForwardSection}
 ${verificationSection}
 
 ---
-
+${escape_replay ? `\n${escape_replay}\n\n---\n` : ""}
 **Confidence:** ${confidence.charAt(0).toUpperCase() + confidence.slice(1)}
 **Auto-generated:** Yes
 `;
@@ -453,7 +523,8 @@ function formatChangeType(changeType: ChangeType): string {
     structure_change: 'Structure Change',
     doc_update: 'Documentation Update',
     hook_update: 'Hook Update',
-    workflow_update: 'Workflow Update',
+    intent_update: 'Intent Update',
+    workflow_update: 'Intent Update',
     config_update: 'Config Update',
     tool_update: 'Tool Update',
     multi_area: 'Multi-Area',
@@ -481,12 +552,37 @@ async function readStdin(): Promise<string | null> {
   });
 }
 
+/**
+ * The plan or no-proof reason an --upgrade-id close carries, checked against the record before anything is written
+ * (Review ISA ISC-270). A record already applied or verified is only linked, so it needs neither.
+ */
+export async function planRefusalFor(upgradeId: string, given: { plan?: import("./Upgrades").ProofPlan; no_proof?: string }, argv: string[]): Promise<{ error?: string; given: { plan?: import("./Upgrades").ProofPlan; no_proof?: string } }> {
+  const U = await import("./Upgrades");
+  const r = U.getUpgrade(upgradeId);
+  if (!r || r.status === "applied" || r.status === "verified") return { given: {} };
+  let g = given;
+  if (argv.length) {
+    const resolve = (rev: string) => { const p = Bun.spawnSync(["git", "-C", join(import.meta.dir, "..", ".."), "rev-parse", "--verify", `${rev}^{commit}`]); return p.exitCode === 0 ? p.stdout.toString().trim() : null; };
+    const fromArgs = U.planFromArgs(argv, r, resolve);
+    if (fromArgs.error) return { error: fromArgs.error, given: {} };
+    g = fromArgs;
+  }
+  if (g.plan !== undefined && g.no_proof !== undefined) return { error: `${U.PLAN_REQUIRED}: give a plan or a no-proof reason, not both`, given: {} };
+  if (g.plan === undefined && g.no_proof === undefined) return { error: `${U.PLAN_REQUIRED}: ${U.PLAN_HOW}`, given: {} };
+  const why = g.plan !== undefined ? U.proofPlanRefusal(g.plan, r) : U.noProofRefusal(g.no_proof);
+  return why ? { error: `${U.PLAN_REQUIRED}: ${why}`, given: {} } : { given: g };
+}
+
 interface StdinInput {
   title: string;
   significance?: SignificanceLabel;
   change_type?: ChangeType;
   version?: string;
   upgrade_id?: string;
+  /** With upgrade_id: what the record's proof needs (Review ISA ISC-270), or why none applies. */
+  proof_plan?: import("./Upgrades").ProofPlan;
+  no_proof?: string;
+  category?: string;                   // set by the bumpers: skill | system-prompt | algorithm | …
   purpose?: string;
   expected_improvement?: string;
   files?: string[];
@@ -512,6 +608,12 @@ async function main() {
       version: { type: "string" },
       timestamp: { type: "string" },
       "upgrade-id": { type: "string" },
+      miss: { type: "string" },
+      "proof-test": { type: "string" },
+      "proof-name": { type: "string" },
+      "pre-fix": { type: "string" },
+      fixed: { type: "string" },
+      "no-proof": { type: "string" },
       stdin: { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
@@ -525,11 +627,16 @@ async function main() {
     console.log("Options:");
     console.log("  --title, -t         Update title (required, 4-8 words)");
     console.log("  --significance, -s  critical|major|moderate|minor|trivial");
-    console.log("  --change-type, -c   skill_update|structure_change|doc_update|hook_update|workflow_update|config_update|tool_update|multi_area");
+    console.log("  --change-type, -c   skill_update|structure_change|doc_update|hook_update|intent_update|config_update|tool_update|multi_area");
     console.log("  --purpose, -p       Why was this change made");
     console.log("  --improvement, -i   What should be better as a result");
     console.log("  --files, -f         Comma-separated list of affected files");
     console.log("  --timestamp         Timestamp override (ISO format)");
+    // --upgrade-id was parsed but never listed here. public issue #2250, @mj-deving
+    console.log("  --upgrade-id        Link this update to an Upgrades queue item (marks it applied)");
+    console.log("  With --upgrade-id, record what its proof needs (Review ISA ISC-270), one of:");
+    console.log("    --miss <answer> --proof-test <file> --proof-name <case carrying the miss> --pre-fix <commit> [--fixed <commit>]");
+    console.log("    --no-proof \"<why no proof applies>\"");
     console.log("  --stdin             Accept full input as JSON via stdin");
     console.log("  --help, -h          Show this help");
     console.log("");
@@ -543,12 +650,15 @@ async function main() {
   let changeType: ChangeType;
   let version: string | undefined;
   let upgradeId: string | undefined;
+  let planIn: { plan?: import("./Upgrades").ProofPlan; no_proof?: string } = {};
+  let planArgv: string[] = [];
   let purpose: string;
   let expectedImprovement: string;
   let files: string[];
   let integrityWork: IntegrityWork;
   let narrative: NarrativeData | undefined;
   let verboseNarrative: VerboseNarrative | undefined;
+  let category: string | undefined;
 
   // Check for stdin input mode
   if (values.stdin) {
@@ -570,12 +680,14 @@ async function main() {
       changeType = (input.change_type || "skill_update") as ChangeType;
       version = input.version;
       upgradeId = input.upgrade_id;
+      planIn = { ...(input.proof_plan !== undefined ? { plan: input.proof_plan } : {}), ...(input.no_proof !== undefined ? { no_proof: input.no_proof } : {}) };
       purpose = input.purpose || "System maintenance";
       expectedImprovement = input.expected_improvement || "Improved system behavior";
       files = input.files || [];
       integrityWork = input.integrity_work || { references_found: 0, references_updated: 0, locations_checked: [] };
       narrative = input.narrative;
       verboseNarrative = input.verbose_narrative;
+      category = input.category;
     } catch (e) {
       console.error("Error: Invalid JSON input:", e);
       process.exit(1);
@@ -592,6 +704,7 @@ async function main() {
     changeType = (values["change-type"] as ChangeType) || "skill_update";
     version = values.version;
     upgradeId = values["upgrade-id"];
+    for (const k of ["miss", "proof-test", "proof-name", "pre-fix", "fixed", "no-proof"] as const) { const v = values[k]; if (typeof v === "string") planArgv.push(`--${k}`, v); }
     purpose = values.purpose || "System maintenance";
     expectedImprovement = values.improvement || "Improved system behavior";
     files = values.files ? values.files.split(",").map(f => f.trim()) : [];
@@ -606,6 +719,32 @@ async function main() {
     console.error(`Error: ${titleValidation.error}`);
     console.error("Title must be 4-8 descriptive words, not generic.");
     process.exit(1);
+  }
+
+  // Frontmatter values are one line each: a line break would forge a key. public issue #2657, @rain77-work
+  if (hasLineBreak(title) || hasLineBreak(version) || (version !== undefined && typeof version !== "string")
+    || hasLineBreak(verboseNarrative?.confidence) || hasLineBreak(narrative?.confidence)) {
+    console.error("Error: title, version and confidence must be single-line strings");
+    process.exit(1);
+  }
+  if (!Array.isArray(files) || files.some((f) => typeof f !== "string" || hasLineBreak(f))) {
+    console.error("Error: files must be single-line strings");
+    process.exit(1);
+  }
+
+  // An --upgrade-id must name a record the Upgrades store holds, checked before anything is written, so the entry
+  // never carries a tie to nothing. public issue #2657, @rain77-work
+  if (upgradeId != null) {
+    const { getUpgrade } = await import("./Upgrades");
+    if (typeof upgradeId !== "string" || !getUpgrade(upgradeId)) {
+      console.error(`Error: --upgrade-id ${JSON.stringify(upgradeId)} names no record in the Upgrades store; nothing was written`);
+      process.exit(1);
+    }
+    // A record this entry moves to applied must say what its proof needs, checked before anything is written, so a
+    // refused close never leaves a Ledger entry behind (Review ISA ISC-270).
+    const refusal = await planRefusalFor(upgradeId, planIn, planArgv);
+    if (refusal.error) { console.error(`Error: Upgrades record ${upgradeId}: ${refusal.error}; nothing was written`); process.exit(1); }
+    planIn = refusal.given;
   }
 
   // Validate significance
@@ -624,14 +763,30 @@ async function main() {
 
   // Generate timestamp and ID
   const timestamp = values.timestamp || generateTimestamp();
+  const tsCheck = validateTimestamp(timestamp);
+  if (!tsCheck.valid) {
+    console.error(`Error: ${tsCheck.error}`);
+    process.exit(1);
+  }
   const [datePart] = timestamp.split("T");
   const [year, month] = datePart.split("-");
   const id = generateId(timestamp, title);
   const filename = `${id}.md`;
 
-  // Create directory if needed
-  const dirPath = join(UPDATES_DIR, year, month);
+  // Create directory if needed — confinement is proven before mkdir or write
+  const dirPath = confinedUpdateDir(UPDATES_DIR, year, month);
   await mkdir(dirPath, { recursive: true });
+
+  // Recorded escapes replayed against any reviewer or doctrine surface this change touches (EscapeReplay.ts,
+  // anthropic-adoptions F2). Part of recording the change, never a separate stage: a replay it cannot finish is
+  // written into the entry as owed, and an error here never un-books the entry.
+  let escapeReplay = "";
+  try {
+    const { replayForEntry, formatSection } = await import("./EscapeReplay");
+    escapeReplay = formatSection(await replayForEntry({ files, category, title, version }));
+  } catch (e) {
+    console.error(`EscapeReplay failed (entry still recorded): ${e}`);
+  }
 
   // Generate content
   const content = generateContent({
@@ -648,23 +803,39 @@ async function main() {
     integrity_work: integrityWork,
     narrative,
     verbose_narrative: verboseNarrative,
+    escape_replay: escapeReplay,
   });
 
-  // Write file
+  // Write file: the directory is confined above; the final name is refused when it is a symlink or other
+  // non-file, and written through an exclusive no-follow temp file then a rename.
   const filePath = join(dirPath, filename);
-  await writeFile(filePath, content);
+  writeFileNoFollow(filePath, content, { root: UPDATES_DIR });
 
   // Prepend to INDEX.md
   await prependToIndex(timestamp, title, significance, changeType);
+
+  // Regenerate the derived views (index.json, CHANGELOG.md, RECENT.md) so the
+  // registry never ships consumers without a producer. Fail-soft: a regenerate
+  // error must not un-book the entry written above. public issue #1954, @pybe
+  try {
+    const { regenerate } = await import("./UpdateIndex");
+    await regenerate();
+  } catch (e) {
+    console.error(`UpdateIndex regenerate failed (entry still recorded): ${e}`);
+  }
 
   // Upgrades-store backlink: this ledger entry implements a pending upgrade →
   // mark the record applied and stamp both ids on each other. Ledger stays
   // applied-only; the pending half lives in LIFEOS/MEMORY/UPGRADES/.
   if (upgradeId) {
     try {
-      const { setStatus } = await import("./Upgrades");
-      const res = setStatus(upgradeId, "applied", { ledger_id: id, note: `implemented by ledger entry ${id}` });
-      console.log(res.ok ? `Upgrade record ${upgradeId} → applied (ledger: ${id})` : `Upgrade backlink failed: ${res.reason}`);
+      const { getUpgrade, linkLedger, setStatus } = await import("./Upgrades");
+      // A record already applied or verified is linked without a move, so a verified record can still be tied to
+      // its entry. public issue #2657, @rain77-work
+      const status = getUpgrade(upgradeId)?.status;
+      const linkOnly = status === "applied" || status === "verified";
+      const res = linkOnly ? linkLedger(upgradeId, id) : setStatus(upgradeId, "applied", { ledger_id: id, note: `implemented by ledger entry ${id}`, ...planIn });
+      console.log(res.ok ? `Upgrade record ${upgradeId} → ${linkOnly ? `${status}, linked` : "applied"} (ledger: ${id})` : `Upgrade backlink failed: ${res.reason}`);
     } catch (e) {
       console.warn(`Upgrade backlink error (non-fatal): ${e}`);
     }
@@ -679,7 +850,9 @@ async function main() {
 // Exit non-zero on failure: IntegrityMaintenance.ts records a ledger entry on
 // `code === 0`, so swallowing the error into a 0 booked work that never happened.
 // ported from public PR #1737, @elhoim
-main().catch((e) => {
-  console.error(e);
-  process.exit(1);
-});
+if (import.meta.main) {
+  main().catch((e) => {
+    console.error(e);
+    process.exit(1);
+  });
+}

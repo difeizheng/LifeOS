@@ -1,0 +1,47 @@
+/* Pulse Halo type layer (2026-11-16). Loaded after every bundled sheet.
+ * Words are Jura, numbers/times/codes are Geist Mono (both hosted under
+ * /fonts and declared in src/app/globals.css). This sheet only catches older
+ * markup that names a retired face inline or uses a legacy class, so it
+ * still draws in the Halo pair. Nothing here is the place for new styling;
+ * new code uses Tailwind font-sans / font-mono. See HALO-GUIDE.md.
+ */
+:root, html.dark {
+  --sans: 'Jura', 'Segoe UI', system-ui, sans-serif;
+  --pulse-display: 'Jura', 'Segoe UI', system-ui, sans-serif;
+}
+
+/* Inline styles that still name a retired word face → Jura */
+[style*="concourse"], [style*="advocate"], [style*="heliotrope"],
+[style*="valkyrie"], [style*="equity-text"], [style*="Pulse UI"],
+[style*="Pulse Display"], [style*="Oxanium"], [style*="Rajdhani"],
+[style*="Inter,"], [style*="'Inter'"] {
+  font-family: 'Jura', 'Segoe UI', system-ui, sans-serif !important;
+}
+/* Inline styles that still name a retired number face → Geist Mono */
+[style*="triplicate"], [style*="JetBrains"], [style*="Share Tech Mono"],
+[style*="SF Mono"], [style*="Menlo"] {
+  font-family: 'Geist Mono', ui-monospace, monospace !important;
+}
+
+/* Legacy display classes: Jura light for readouts, no forced caps */
+body .modal-title, body .band-title {
+  font-family: 'Jura', 'Segoe UI', system-ui, sans-serif;
+  text-transform: none;
+}
+body .pulse-stat-value, body .frame .kpi-val,
+body .frame .metric-val, body .frame .stat-value {
+  font-family: 'Jura', 'Segoe UI', system-ui, sans-serif;
+  font-weight: 300;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+  text-transform: none;
+}
+body .pulse-stat-value {
+  font-size: clamp(1.65rem, 2.5vw, 2.1rem);
+  white-space: nowrap;
+}
+
+/* True code and fixed-width data: Geist Mono at its own weight */
+body .mono, body .font-mono, body code, body pre, body kbd {
+  font-family: 'Geist Mono', ui-monospace, monospace;
+}

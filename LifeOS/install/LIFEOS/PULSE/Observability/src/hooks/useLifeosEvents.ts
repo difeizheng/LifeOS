@@ -1,56 +1,38 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback } from "react";
-import { localOnlyApiCall } from "@/lib/local-api";
+import { useState, useMemo, useCallback } from "react";
+import { useApi } from "@/lib/api";
+import { unpackActors, type ActivityEvent, type EventActor } from "@/lib/activity-attribution";
+import { sampleOf } from "@/lib/samples";
 
 // ─── Types ───
 
-export interface LifeosEvent {
-  timestamp: string;
-  session_id: string;
-  source: string;
-  type: string;
-  [key: string]: unknown;
-}
+/** One event of /api/events/recent. Who made it is `actor` (read it with actorOf from @/lib/activity-attribution), never `source`. */
+export type LifeosEvent = ActivityEvent;
 
 // ─── Constants ───
 
-const MAX_BUFFER = 200;
+/** The server serves up to 600 events (400 tool calls and what the other hooks logged); the buffer keeps all of them. */
+const MAX_BUFFER = 600;
 const POLL_INTERVAL = 3_000;
 
 // ─── Hook ───
 
 export function useLifeosEvents() {
-  const [events, setEvents] = useState<LifeosEvent[]>([]);
-  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const lastHashRef = useRef("");
+  // Polls every POLL_INTERVAL; the query pauses while the browser tab is hidden. Errors are expected when data is unavailable.
+  const recent = useApi<LifeosEvent[] | { events: LifeosEvent[]; actors?: Record<string, EventActor> }>("/api/events/recent", { refetchInterval: POLL_INTERVAL, retry: false });
+  // "Clear" hides everything logged up to now; events logged after it appear on the next poll.
+  const [clearedAt, setClearedAt] = useState(0);
 
-  useEffect(() => {
-    let active = true;
-    const makeKey = (e: LifeosEvent) => `${e.timestamp}|${e.session_id}|${e.type}|${e.source}`;
-
-    const poll = async () => {
-      try {
-        const data = await localOnlyApiCall<LifeosEvent[] | { events: LifeosEvent[] }>("/api/events/recent");
-        // Handle both {events: [...]} and flat [...] response formats
-        const eventList = Array.isArray(data) ? data : data.events;
-        if (active && eventList?.length) {
-          setEvents(eventList.slice(-MAX_BUFFER));
-        }
-      } catch {
-        // Polling errors are expected when data is unavailable
-      }
-      if (active) {
-        pollTimerRef.current = setTimeout(poll, POLL_INTERVAL);
-      }
-    };
-
-    poll();
-    return () => {
-      active = false;
-      clearTimeout(pollTimerRef.current);
-    };
-  }, []);
+  // Derived from the poll, not copied into state in an effect, so the first render already holds the events.
+  const events = useMemo<LifeosEvent[]>(() => {
+    const data = recent.data;
+    // Handle both {events: [...]} and flat [...] response formats
+    // The server sends each actor once, in `actors`; put the objects back on the events.
+    const list = Array.isArray(data) ? data : unpackActors(data?.events ?? [], data?.actors);
+    const kept = clearedAt ? list.filter((e) => Date.parse(e.timestamp) > clearedAt) : list;
+    return kept.slice(-MAX_BUFFER);
+  }, [recent.data, clearedAt]);
 
   // ─── Filtering ───
 
@@ -75,10 +57,10 @@ export function useLifeosEvents() {
 
   // ─── Clear ───
 
-  const clearEvents = useCallback(() => {
-    setEvents([]);
-    lastHashRef.current = "";
-  }, []);
+  const clearEvents = useCallback(() => setClearedAt(Date.now()), []);
 
-  return { events, filteredEvents, clearEvents };
+  // While no session has ever run, the answer is the shipped sample (Pulse ISA F67); its tag rides along for the mark.
+  const sample = sampleOf(recent.data);
+
+  return { events, filteredEvents, clearEvents, isError: recent.isError, sample };
 }

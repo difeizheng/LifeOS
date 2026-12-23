@@ -1,0 +1,4 @@
+{
+  "_docs": "Registry of local patches you keep on shipped LifeOS files, so an upgrade can check they survived. Read by LIFEOS/TOOLS/UpgradeVerify.ts (check 4, local-delta). With no patches listed the check passes with nothing to verify. Once you list a patch, add LIFEOS/TOOLS/VerifyLocalPatches.ts, whose output carries a line `Summary: N patches · X intact · Y REGRESSED · Z invalid`; without it the check reports critical, because the patches cannot be verified. Most installs never need one.",
+  "patches": []
+}

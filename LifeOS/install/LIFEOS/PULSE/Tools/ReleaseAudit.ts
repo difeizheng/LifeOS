@@ -1,9 +1,10 @@
 #!/usr/bin/env bun
-import { readdirSync, statSync, readFileSync, existsSync } from "node:fs";
-import { resolve, join, relative } from "node:path";
+import { readdirSync, statSync, readFileSync, existsSync, openSync, readSync, closeSync } from "node:fs";
+import { resolve, join, relative, extname } from "node:path";
 import { homedir } from "node:os";
 import { parseFrontmatter } from "../lib/frontmatter";
 import { MODULE_DEFAULTS, LEGACY_SECTION_KEYS } from "../lib/modules";
+import { getClaudeDir } from "../../TOOLS/Paths";
 
 const args = process.argv.slice(2);
 const stagingArg = args.find((a) => !a.startsWith("--"));
@@ -26,6 +27,30 @@ if (!existsSync(STAGING)) {
   process.exit(1);
 }
 
+// GHSA-p859-xr44-q6mw, @elhoim: an extension allowlist fails open when new
+// text file types ship, so exclude only known binary types and NUL-bearing files.
+const BINARY_EXTENSIONS = new Set([
+  ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".icns", ".pdf",
+  ".zip", ".gz", ".tgz", ".woff", ".woff2", ".ttf", ".otf",
+  ".mp3", ".mp4", ".mov", ".wav", ".sqlite", ".db",
+]);
+
+function hasNulInFirst8KiB(file: string): boolean {
+  const fd = openSync(file, "r");
+  try {
+    const sample = Buffer.alloc(8192);
+    let bytesRead = 0;
+    while (bytesRead < sample.length) {
+      const count = readSync(fd, sample, bytesRead, sample.length - bytesRead, bytesRead);
+      if (count === 0) break;
+      bytesRead += count;
+    }
+    return sample.subarray(0, bytesRead).includes(0);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 // Load PROHIBITED_STRINGS from USER-zone config (never ships publicly).
 // File format: JSON array of strings. If missing or invalid, default to empty —
 // audit then only enforces the provenance + PULSE_DATA checks (still useful).
@@ -35,7 +60,7 @@ function loadProhibitedStrings(): string[] {
   const candidates = [
     process.env.LIFEOS_RELEASE_AUDIT_STRINGS,
     join(homedir(), ".config/LIFEOS/USER/CONFIG/release-audit-strings.json"),
-    join(homedir(), ".claude/LIFEOS/USER/CONFIG/release-audit-strings.json"),
+    join(getClaudeDir(), "LIFEOS/USER/CONFIG/release-audit-strings.json"),
   ].filter(Boolean) as string[];
   for (const p of candidates) {
     try {
@@ -68,7 +93,7 @@ function walk(dir: string): string[] {
   const out: string[] = [];
   for (const entry of readdirSync(dir)) {
     const full = join(dir, entry);
-    if (entry.startsWith(".git")) continue;
+    if (entry === ".git") continue;
     if (statSync(full).isDirectory()) out.push(...walk(full));
     else out.push(full);
   }
@@ -155,12 +180,12 @@ for (const file of files) {
     }
   }
 
-  if (rel.endsWith(".md") || rel.endsWith(".markdown") || codeExtAll(rel) || rel.endsWith(".json") || rel.endsWith(".toml")) {
+  if (!BINARY_EXTENSIONS.has(extname(rel).toLowerCase()) && !hasNulInFirst8KiB(file)) {
     if (rel.startsWith("LIFEOS/USER/_TEMPLATES/")) continue;
     // Public-repo attribution is not a leak. A github.com/<owner>/<repo> URL is
     // the canonical link for the owner's OPEN-SOURCE tools (fabric, SecLists,
     // LifeOS…) and legitimately ships inside those skills' own docs — a LifeOS
-    // release audit flagging Fabric's own repo link is noise, not a finding.
+    // release audit flagging an upstream skill's own repo link is noise, not a finding.
     // Strip these org URL paths before the identity scan so the repo link stops
     // reading as a leak, while a bare surname or personal domain still flags.
     // Same-class benign URL contexts (triaged identically on the 7.23.0/1/2
@@ -174,16 +199,18 @@ for (const file of files) {
     // triage encoded 2026-07-30 after three cuts re-adjudicated the same hits.
     const PROHIBITED_EXEMPT: Record<string, string> = {
       "hooks/SystemFileGuard.test.ts": "the leak guard's own fixtures must contain the patterns it catches",
-      "LIFEOS/DOCUMENTATION/LifeOs/RenameMap.json": "PAI→LifeOS rename history maps public repo slugs",
       "LIFEOS/TOOLS/DeriveDenyHashes.ts": "public repo slug kept as attribution allowlist token (documented in-file)",
       "README.md": "the author's public repo front page — his site, handle, and slug are the attribution, by design",
       "LIFEOS/TOOLS/GenerateStarHistory.ts": "default CLI arg is the public repo's own slug (star chart of this repo)",
       "skills/Fabric/Patterns/recommend_artists/system.md": "vendored verbatim upstream fabric pattern — its example artists are already public in the fabric repo; scrubbing would drift the vendored copy (ScrubTargets: upstream OSS content class)",
+      "LIFEOS/TOOLS/HarnessConformance.ts": "public-leak DETECTOR regex — the public repo slug is one of the tokens it fails a section on (same class as DeriveDenyHashes; 7.50.2 cut)",
+      "skills/Upgrade/sources.json": "the LifeOS upstream repo is an Upgrade source by design — its `owner` field is the public repo slug (7.50.2 cut)",
+      "LIFEOS/TOOLS/Credits.ts": "DEFAULT_REPO is the public repo's own slug, pinned in code because skills/Errata/Tools/Send.ts aims its one upstream target at it (ScrubTargets: public repo owner names are not leaks)",
     };
     // The emitted LifeOS/ payload nests the tree under install/ — normalize so
     // the exemptions reach BOTH audit lanes (staging .claude/ and emitted
-    // payload; Max audit 2026-07-30 live-probed the payload lane re-flagging
-    // the sanctioned hits the map was built to retire).
+    // payload); without it the payload lane re-flags the sanctioned hits the
+    // exemption map exists to retire.
     const relForExempt = rel.replace(/^install\//, "");
     if (!(relForExempt in PROHIBITED_EXEMPT)) {
       for (const s of PROHIBITED_STRINGS) {
@@ -193,19 +220,17 @@ for (const file of files) {
         }
       }
     }
-    // Dead legacy-doc pointers (Max audit ratchet, 2026-08-01 v7.26.0 cut):
-    // backticked ALLCAPS .md references like `MEMORYSYSTEM.md` are pre-rename
+    // Dead legacy-doc pointers: backticked ALLCAPS .md references like `MEMORYSYSTEM.md` are pre-rename
     // pointer rot — bare basenames evade G7's path-based ref integrity, and the
     // MEMORYSYSTEM.md one steered fresh installs to the memory system's
     // pre-Cortex identity. Scoped to backticked all-caps basenames (6+ letters)
     // whose basename exists nowhere in the audited tree; plain-prose historical
     // changelog mentions (no backticks) are deliberately not matched.
-    // Same rot class in CODE (Max 7.28.0 audit: a log message named THEHOOKSYSTEM.md
-    // after the path join was fixed — string sweeps must cover code, not just docs).
+    // Same rot class in CODE (a log message once named a retired doc after its path join
+    // was fixed — string sweeps must cover code, not just docs).
     // change-detection.ts is exempt: its legacy-name MATCHERS exist to classify
     // historical paths and are match-only by design.
-    // Hardening (Forge+Max 7.28.1, future-only): cover every JS/TS extension, not
-    // just .ts/.js; and exempt only THIS rule's own known literals in ReleaseAudit.ts
+    // Cover every JS/TS extension, not just .ts/.js; and exempt only THIS rule's own known literals in ReleaseAudit.ts
     // rather than blanket-exempting the whole file (which would blind the rule to a
     // real dead pointer added elsewhere in it later).
     const codeExt = /\.(ts|tsx|js|jsx|mjs|cjs)$/.test(rel);
@@ -225,16 +250,14 @@ for (const file of files) {
         }
       }
     }
-    // Pasted live run-state in shipped docs (Max audit ratchet, 2026-08-03 v7.29.0
-    // cut): point-in-time tool output pasted into DOCUMENTATION markdown carries the
+    // Pasted live run-state in shipped docs: point-in-time tool output pasted into DOCUMENTATION markdown carries the
     // operator's real machine state (corpus sizes, log volumes, latency numbers).
     // Deterministic signature: a NON-ZERO-millisecond ISO timestamp in body text —
     // synthetic examples use .000Z, generators stamp only frontmatter, but pasted
     // live output virtually always carries real fractional ms. Frontmatter is
     // stripped before the scan; FreshnessSystem.md is exempt (its purpose is
     // documenting stamp examples).
-    // Behavioral-telemetry ratings in shipped docs (Max audit ratchet, 2026-08-03
-    // v7.29.1 cut): decimal N.N/10 literals in ALGORITHM/DOCUMENTATION markdown are
+    // Behavioral-telemetry ratings in shipped docs: decimal N.N/10 literals in ALGORITHM/DOCUMENTATION markdown are
     // measured satisfaction/severity telemetry from the operator's install (the
     // N.N/10 principal-rating class) — timestampless, so the live-output timestamp
     // signature below cannot see them. Integer scale mentions (10/10, 8/10) and
@@ -247,9 +270,9 @@ for (const file of files) {
         break;
       }
     }
-    // Same telemetry class in CODE COMMENTS (Max 7.29.3 audit ratchet: the md-scoped
-    // rules above were blind to .ts comments by construction — one of which was this
-    // very rule's own example literal, hence the self-reference guard). Scans only
+    // Same telemetry class in CODE COMMENTS (the md-scoped rules above are blind to .ts
+    // comments by construction, including this rule's own example literal, hence the
+    // self-reference guard). Scans only
     // comment lines of shipped code for decimal ratings and corpus-size figures
     // ("~N,NNN notes" class); skips comment lines of ReleaseAudit.ts itself, where
     // pattern descriptions are the rule talking about itself.

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { wikiPageUrl } from "@/lib/wiki-links";
+import { fmtDateParts, fmtDayKeyParts } from "@/lib/time";
 import {
   ArrowLeft,
   Clock,
@@ -25,7 +26,11 @@ interface WikiMetaProps {
   title: string;
   category: string;
   tags?: string[];
-  quality?: number;
+  quality?: number | null;
+  /** true when `quality` is a backfilled band, not a human rating */
+  qualityInferred?: boolean;
+  /** the principal's own stated rating (frontmatter `rating`, or any `<word>_rating` key) */
+  rating?: number;
   lastModified?: string;
   wordCount?: number;
   backlinks?: Backlink[];
@@ -37,18 +42,19 @@ interface WikiMetaProps {
   related?: Backlink[];
 }
 
-const CATEGORY_COLORS: Record<string, { text: string; bg: string; border: string }> = {
-  "system-doc": { text: "text-cyan-400", bg: "bg-cyan-500/10", border: "border-cyan-500/20" },
-  person: { text: "text-sky-400", bg: "bg-sky-500/10", border: "border-sky-500/20" },
-  company: { text: "text-amber-400", bg: "bg-amber-500/10", border: "border-amber-500/20" },
-  idea: { text: "text-violet-400", bg: "bg-violet-500/10", border: "border-violet-500/20" },
-  blog: { text: "text-pink-400", bg: "bg-pink-500/10", border: "border-pink-500/20" },
+// Halo: each category is a bead colour from the dimension tokens; text stays Jura.
+const CATEGORY_COLORS: Record<string, { color: string }> = {
+  "system-doc": { color: "var(--ash)" },
+  person: { color: "var(--freedom)" },
+  company: { color: "var(--money)" },
+  idea: { color: "var(--relationships)" },
+  blog: { color: "var(--creative)" },
 };
 
 function qualityColor(q: number): string {
   if (q >= 7) return "text-ok";
   if (q >= 4) return "text-warn";
-  return "text-err";
+  return "text-ash"; // a low rating is not an alarm: flare stays for failures
 }
 
 function readingTime(words: number): string {
@@ -63,6 +69,8 @@ export default function WikiMeta({
   category,
   tags,
   quality,
+  qualityInferred,
+  rating,
   lastModified,
   wordCount,
   backlinks,
@@ -77,26 +85,27 @@ export default function WikiMeta({
   const colors = CATEGORY_COLORS[category] || CATEGORY_COLORS["system-doc"];
 
   return (
-    <aside className="w-56 shrink-0 border-l border-line-1 bg-surface-1 overflow-y-auto h-[calc(100vh-3.5rem)] p-4 space-y-5">
+    <aside className="w-56 shrink-0 border-l border-line-1 overflow-y-auto h-[calc(100vh-3.5rem)] p-4 space-y-5">
       {/* Category badge */}
       <div>
         <span
-          className={`inline-flex items-center gap-1.5 px-2 py-1 text-[13px] rounded-full ${colors.text} ${colors.bg} border ${colors.border}`}
-          style={{ fontFamily: "'concourse-t3', sans-serif" }}
+          className="inline-flex items-center gap-1.5 text-[13px] font-bold capitalize"
+          style={{ color: colors.color }}
+         
         >
-          <BookOpen className="w-3 h-3" />
-          {category.replace("-", " ").toUpperCase()}
+          <BookOpen className="w-3.5 h-3.5" strokeWidth={1.6} />
+          {category.replace("-", " ")}
         </span>
       </div>
 
       {/* Author */}
       {author && (
         <div>
-          <div className="text-[13px] text-ink-3 uppercase tracking-wider mb-1.5" style={{ fontFamily: "'advocate-c14', sans-serif" }}>
+          <div className="text-[12.5px] font-semibold text-pewter mb-1.5">
             Author
           </div>
-          <div className="flex items-center gap-2 text-sm text-ink-1" style={{ fontFamily: "'concourse-t3', sans-serif" }}>
-            <User className="w-3.5 h-3.5 shrink-0 text-ink-3" />
+          <div className="flex items-center gap-2 text-[14px] font-semibold text-bone">
+            <User className="w-3.5 h-3.5 shrink-0 text-pewter" strokeWidth={1.6} />
             <span>{author}</span>
           </div>
         </div>
@@ -105,12 +114,12 @@ export default function WikiMeta({
       {/* Source */}
       {(source || sourceUrl) && (
         <div>
-          <div className="text-[13px] text-ink-3 uppercase tracking-wider mb-1.5" style={{ fontFamily: "'advocate-c14', sans-serif" }}>
+          <div className="text-[12.5px] font-semibold text-pewter mb-1.5">
             Source
           </div>
           {source && (
-            <div className="flex items-center gap-2 text-sm text-ink-1 mb-1" style={{ fontFamily: "'concourse-t3', sans-serif" }}>
-              <BookOpen className="w-3.5 h-3.5 shrink-0 text-ink-3" />
+            <div className="flex items-center gap-2 text-[14px] font-semibold text-bone mb-1">
+              <BookOpen className="w-3.5 h-3.5 shrink-0 text-pewter" strokeWidth={1.6} />
               <span>{source}</span>
             </div>
           )}
@@ -119,10 +128,10 @@ export default function WikiMeta({
               href={sourceUrl}
               target="_blank"
               rel="noopener"
-              className="flex items-center gap-2 text-xs text-sky-400 hover:text-sky-300 hover:underline break-all"
-              style={{ fontFamily: "'concourse-t3', sans-serif" }}
+              className="flex items-center gap-2 font-mono text-[12px] text-ash hover:text-halo hover:underline break-all min-w-0"
+             
             >
-              <LinkIcon className="w-3 h-3 shrink-0" />
+              <LinkIcon className="w-3.5 h-3.5 shrink-0 text-pewter" strokeWidth={1.6} />
               <span className="truncate">{sourceUrl.replace(/^https?:\/\//, "")}</span>
             </a>
           )}
@@ -132,40 +141,64 @@ export default function WikiMeta({
       {/* Post date (original publication) */}
       {postDate && (
         <div>
-          <div className="text-[13px] text-ink-3 uppercase tracking-wider mb-1.5" style={{ fontFamily: "'advocate-c14', sans-serif" }}>
+          <div className="text-[12.5px] font-semibold text-pewter mb-1.5">
             Published
           </div>
-          <div className="flex items-center gap-2 text-xs text-ink-2" style={{ fontFamily: "'concourse-t3', sans-serif" }}>
-            <Calendar className="w-3 h-3" />
+          <div className="flex items-center gap-2 font-mono text-[12.5px] text-halo">
+            <Calendar className="w-3.5 h-3.5 shrink-0 text-pewter" strokeWidth={1.6} />
             <span>
               {(() => {
-                // Parse YYYY-MM-DD as local date, not UTC, to avoid timezone shift.
-                const m = postDate.match(/^(\d{4})-(\d{2})-(\d{2})/);
-                const d = m
-                  ? new Date(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10))
-                  : new Date(postDate);
-                return d.toLocaleDateString("en-US", {
-                  year: "numeric",
-                  month: "long",
-                  day: "numeric",
-                });
+                // A YYYY-MM-DD day has no zone: fmtDayKeyParts draws it in UTC so the principal's zone never shifts the day.
+                const opts = { year: "numeric", month: "long", day: "numeric" } as const;
+                return /^\d{4}-\d{2}-\d{2}/.test(postDate)
+                  ? fmtDayKeyParts(postDate, opts, postDate)
+                  : fmtDateParts(postDate, opts, postDate);
               })()}
             </span>
           </div>
         </div>
       )}
 
-      {/* Quality (knowledge notes only) */}
-      {quality !== undefined && (
+      {/* The principal's own rating — only when the note carries one */}
+      {rating !== undefined && (
         <div>
-          <div className="text-[13px] text-ink-3 uppercase tracking-wider mb-1.5" style={{ fontFamily: "'advocate-c14', sans-serif" }}>
-            Quality
+          <div className="text-[12.5px] font-semibold text-pewter mb-1.5">
+            Your rating
           </div>
           <div className="flex items-center gap-2">
-            <Star className={`w-3.5 h-3.5 ${qualityColor(quality)}`} />
-            <span className={`text-sm font-semibold ${qualityColor(quality)}`} style={{ fontFamily: "'concourse-t3', sans-serif" }}>
-              {quality}/10
+            <Star className={`w-3.5 h-3.5 ${qualityColor(rating)}`} />
+            <span className={`font-mono text-[14px] font-semibold ${qualityColor(rating)}`}>
+              {rating}/10
             </span>
+          </div>
+        </div>
+      )}
+
+      {/* Quality (knowledge notes only). Inferred = a backfilled band, drawn muted so it never reads as a human rating. */}
+      {quality != null && rating === undefined && (
+        <div>
+          <div className="text-[12.5px] font-semibold text-pewter mb-1.5">
+            {qualityInferred ? "Quality · inferred" : "Quality"}
+          </div>
+          <div className="flex items-center gap-2" title={qualityInferred ? "Estimated by the archive, not your rating" : undefined}>
+            {qualityInferred ? (
+              <>
+                <Star className="w-3.5 h-3.5 text-pewter opacity-60" strokeWidth={1.6} />
+                <span className="font-mono text-[14px] text-ash">
+                  ~{quality}/10
+                </span>
+                <span className="text-[12px] font-semibold text-pewter">
+                  est.
+                </span>
+              </>
+            ) : (
+              <>
+                <Star className={`w-3.5 h-3.5 ${qualityColor(quality)}`} />
+                <span className={`font-mono text-[14px] font-semibold ${qualityColor(quality)}`}>
+                  {quality}/10
+                </span>
+              </>
+            )}
           </div>
         </div>
       )}
@@ -173,15 +206,15 @@ export default function WikiMeta({
       {/* Word count & reading time */}
       {wordCount !== undefined && (
         <div>
-          <div className="text-[13px] text-ink-3 uppercase tracking-wider mb-1.5" style={{ fontFamily: "'advocate-c14', sans-serif" }}>
+          <div className="text-[12.5px] font-semibold text-pewter mb-1.5">
             Length
           </div>
-          <div className="flex items-center gap-2 text-xs text-ink-2" style={{ fontFamily: "'concourse-t3', sans-serif" }}>
-            <FileText className="w-3 h-3" />
+          <div className="flex items-center gap-2 font-mono text-[12.5px] text-halo">
+            <FileText className="w-3.5 h-3.5 shrink-0 text-pewter" strokeWidth={1.6} />
             <span>{wordCount.toLocaleString()} words</span>
           </div>
-          <div className="flex items-center gap-2 text-xs text-ink-3 mt-1" style={{ fontFamily: "'concourse-t3', sans-serif" }}>
-            <Clock className="w-3 h-3" />
+          <div className="flex items-center gap-2 font-mono text-[12px] text-pewter mt-1">
+            <Clock className="w-3.5 h-3.5 shrink-0 text-pewter" strokeWidth={1.6} />
             <span>{readingTime(wordCount)}</span>
           </div>
         </div>
@@ -190,11 +223,11 @@ export default function WikiMeta({
       {/* Last modified */}
       {lastModified && (
         <div>
-          <div className="text-[13px] text-ink-3 uppercase tracking-wider mb-1.5" style={{ fontFamily: "'advocate-c14', sans-serif" }}>
+          <div className="text-[12.5px] font-semibold text-pewter mb-1.5">
             Updated
           </div>
-          <div className="text-xs text-ink-2" style={{ fontFamily: "'concourse-t3', sans-serif" }}>
-            {new Date(lastModified).toLocaleDateString("en-US", {
+          <div className="font-mono text-[12.5px] text-halo">
+            {fmtDateParts(lastModified, {
               year: "numeric",
               month: "short",
               day: "numeric",
@@ -206,17 +239,17 @@ export default function WikiMeta({
       {/* Tags */}
       {tags && tags.length > 0 && (
         <div>
-          <div className="text-[13px] text-ink-3 uppercase tracking-wider mb-1.5" style={{ fontFamily: "'advocate-c14', sans-serif" }}>
+          <div className="text-[12.5px] font-semibold text-pewter mb-1.5">
             Tags
           </div>
           <div className="flex flex-wrap gap-1">
             {tags.map((tag) => (
               <span
                 key={tag}
-                className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[13px] rounded bg-surface-3 text-ink-2 border border-line-2"
-                style={{ fontFamily: "'concourse-t3', sans-serif" }}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[12.5px] font-semibold rounded-sm text-ash border border-line-1"
+               
               >
-                <Tag className="w-2.5 h-2.5" />
+                <Tag className="w-3 h-3 text-pewter" strokeWidth={1.6} />
                 {tag}
               </span>
             ))}
@@ -227,7 +260,7 @@ export default function WikiMeta({
       {/* Related (frontmatter cross-links) */}
       {related && related.length > 0 && (
         <div>
-          <div className="text-[13px] text-ink-3 uppercase tracking-wider mb-1.5" style={{ fontFamily: "'advocate-c14', sans-serif" }}>
+          <div className="text-[12.5px] font-semibold text-pewter mb-1.5">
             Related ({related.length})
           </div>
           <div className="space-y-1">
@@ -237,10 +270,11 @@ export default function WikiMeta({
                 <Link
                   key={rel.slug}
                   href={categoryLink(rel.category, rel.slug)}
-                  className={`block px-2 py-1.5 text-[14px] rounded transition-colors ${relColors.text} hover:${relColors.bg}`}
-                  style={{ fontFamily: "'concourse-t3', sans-serif" }}
+                  className="flex items-center gap-2 py-1 text-[14px] font-semibold text-bone hover:text-halo transition-colors min-w-0"
+                 
                 >
-                  {rel.title}
+                  <span aria-hidden className="w-[5px] h-[5px] rounded-full shrink-0" style={{ background: relColors.color }} />
+                  <span className="truncate">{rel.title}</span>
                 </Link>
               );
             })}
@@ -251,8 +285,8 @@ export default function WikiMeta({
       {/* Backlinks */}
       {backlinks && backlinks.length > 0 && (
         <div>
-          <div className="text-[13px] text-ink-3 uppercase tracking-wider mb-1.5" style={{ fontFamily: "'advocate-c14', sans-serif" }}>
-            <ArrowLeft className="w-3 h-3 inline mr-1" />
+          <div className="text-[12.5px] font-semibold text-pewter mb-1.5">
+            <ArrowLeft className="w-3.5 h-3.5 inline mr-1" strokeWidth={1.6} />
             Linked from ({backlinks.length})
           </div>
           <div className="space-y-1">
@@ -262,10 +296,11 @@ export default function WikiMeta({
                 <Link
                   key={bl.slug}
                   href={categoryLink(bl.category, bl.slug)}
-                  className={`block px-2 py-1.5 text-[14px] rounded transition-colors ${blColors.text} hover:${blColors.bg}`}
-                  style={{ fontFamily: "'concourse-t3', sans-serif" }}
+                  className="flex items-center gap-2 py-1 text-[14px] font-semibold text-bone hover:text-halo transition-colors min-w-0"
+                 
                 >
-                  {bl.title}
+                  <span aria-hidden className="w-[5px] h-[5px] rounded-full shrink-0" style={{ background: blColors.color }} />
+                  <span className="truncate">{bl.title}</span>
                 </Link>
               );
             })}
@@ -278,11 +313,11 @@ export default function WikiMeta({
         <div>
           <button
             onClick={() => navigator.clipboard.writeText(filePath)}
-            className="flex items-center gap-1.5 text-[13px] text-ink-3 hover:text-ink-2 transition-colors"
-            style={{ fontFamily: "'concourse-t3', sans-serif" }}
+            className="flex items-center gap-1.5 text-[13px] font-semibold text-pewter hover:text-halo transition-colors"
+           
             title="Copy file path"
           >
-            <Copy className="w-3 h-3" />
+            <Copy className="w-3.5 h-3.5" strokeWidth={1.6} />
             <span className="truncate max-w-[180px]">Copy path</span>
           </button>
         </div>

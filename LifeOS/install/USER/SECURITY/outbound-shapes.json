@@ -1,0 +1,4 @@
+{
+  "_comment": "Reserved: extra send/publish command shapes. No tool reads this file since the per-call hook layer was retired 2026-10-24. Empty rows (as shipped) add nothing. Each row is { \"pattern\": \"<regex source>\", \"flags\": \"<optional regex flags>\", \"class\": \"<label>\" }. Keys starting with _ are ignored.",
+  "rows": []
+}

@@ -1,10 +1,6 @@
 ---
-last_updated: 2026-07-24T17:00:00Z
-last_updated_by: da
-convention: pai-freshness-v1
-last_reviewed: 2026-05-04T18:27:00.870Z
-last_reviewed_by: {{PRINCIPAL_NAME}}
-version: 1.11.110
+convention: lifeos-freshness-v1
+version: 1.0.14.27
 ---
 
 # What LifeOS is and Why it Exists
@@ -36,23 +32,23 @@ LifeOS is my answer to that question. It's the AI harness that moves you from yo
 
 - Heavy bias towards text. We try to avoid opaque storage structures whenever possible, e.g., SQLite, Postgres, as we want everything to be as transparent and parsable as possible
 - Intent + Context > Model: We believe the mistake most people make with AI is not properly feeding it the big picture — what you ultimately want (intent engineering) and the information to act on it (context engineering). LifeOS is ultimately a system for providing the smartest models with your intent and context, along with the best possible tooling, so it can help you accomplish your goals and move toward ideal state
-- Bitter Pilled Engineering: Although we believe strongly in the context scaffold (see above), We also believe strongly that as models get stronger, we will have to give them fewer instructions on how to specifically accomplish tasks. We constantly adjust LifeOS to ensure that we are removing overly heavy prescriptive directions where the model may be able to execute that better, given the right context and tools. 
+- Bitter Lesson Engineering: Although we believe strongly in the context scaffold (see above), We also believe strongly that as models get stronger, we will have to give them fewer instructions on how to specifically accomplish tasks. We constantly adjust LifeOS to ensure that we are removing overly heavy prescriptive directions where the model may be able to execute that better, given the right context and tools. 
 - Filesystem as context. We have avoided RAG since our start in June 2025, believing that rich text content (and cross-refferences), combined with fast search such as with Ripgrep can give us everyting people usually want from a RAG system, but without the complexity and loss-related issues from embeddings and retreival mechanisms
 - A powerful memory system (Cortex) built around our text-based architecture, which allows us to constantly gather signal on what we've done, learned, and provide inputs for improvement
 - A self-improvement system for LifeOS itself by constantly capturing what goes well and poorly during execution
 - A custom Algorithm system that moves through the current to ideal state transition using an analog of the scientific method and Deutschian concepts of Hard-to-Vary Explanations.
-- A custom Skill system with a bias towards deterministic code execution, meaning our structure goes: Code, CLI to execute that code, workflows, which are prompts that control the CLI, and then the overall Skill file which has a routing table of the workflows. This way skills are the container for the overal function, and the SKILL.md file explains what the skill does and how to get various tasks done by using its workflows. But ideally each skill is ultimatelly calling code via a CLI.
+- A custom Skill system with a bias towards deterministic code execution, meaning our structure goes: Code, CLI to execute that code, intents, which are prompts that control the CLI, and then the overall Skill file which has a routing table of the intents. This way skills are the container for the overal function, and the SKILL.md file explains what the skill does and how to get various tasks done by using its intents. But ideally each skill is ultimatelly calling code via a CLI.
 - A considerable number of custom thinking skills that help improve the quality of decisions made by the Algorithm and overall system.
 
 # LifeOS System Architecture
 
 **LifeOS is the AI harness that moves you from your current state to your ideal state.** It is an intent engineering platform: it captures what you're ultimately trying to achieve — goals, people, workflows, current state, definition of done — and conveys that intent to your AI on every task, then verifies the output against it. The DA (your Digital Assistant) is the primary interface. **Pulse** is the Life Dashboard — the visible surface onto the LifeOS.
 
-LifeOS targets **AS3** on the [LifeOS Maturity Model](https://example.com/blog/personal-ai-maturity-model), with lineage from [The Real Internet of Things](https://example.com/blog/the-real-internet-of-things) (2016).
+LifeOS targets **AS3** on the LifeOS Maturity Model, with lineage from "The Real Internet of Things" (2016).
 
 **Canonical thesis:** `LIFEOS/DOCUMENTATION/LifeOs/LifeOsThesis.md` — read this first when any framing question comes up. This architecture doc describes *how* the OS is built; the thesis doc describes *what* the OS is for.
 
-**Version:** LifeOS 7.40.4 | Algorithm v8.20.2 | Cortex (Memory) v8.3.0
+**Version:** LifeOS 10.0.311.1 | Algorithm: whatever `LIFEOS/ALGORITHM/LATEST` says | Cortex (Memory) v8.0.4.0
 
 ---
 
@@ -78,19 +74,19 @@ Pulse runs at **`http://localhost:31337`**. The root lives at that URL because t
 
 Deeper reference: [`Pulse/PulseSystem.md`](./Pulse/PulseSystem.md).
 
-### The Human 3.0 Progression
+### The Progression
 
-LifeOS is not neutral about outcomes. It is built to move people toward **Human 3.0** — a stance in which a person is a creative self-directed individual defining themselves through the unique value they create, rather than by a job title assigned to them by a corporate hierarchy.
+LifeOS is not neutral about outcomes. It is built to move people toward a stance in which a person is a creative self-directed individual defining themselves through the unique value they create, rather than by a job title assigned to them by a corporate hierarchy.
 
 That transition happens in four stages. Each stage is a state along the hill-climb. The LifeOS is designed to move the person through them, in order, over time.
 
-**Aware** — The person understands the Human 3.0 model and recognizes the gap between who they are now and who they could be. Awareness alone doesn't change anything, but without it, nothing else is possible. The system's job here is exposure.
+**Aware** — The person understands the model and recognizes the gap between who they are now and who they could be. Awareness alone doesn't change anything, but without it, nothing else is possible. The system's job here is exposure.
 
 **Activated** — The person commits to the transition. They start articulating a mission, capturing goals, writing down beliefs, naming the strategies they want to run. They begin using the LifeOS as a LifeOS, not just a chat tool. Telos starts filling out. The DA starts mattering.
 
 **Aligned** — The person's daily behavior matches their stated Telos. Work, time, attention, money, relationships, and consumption flow in directions consistent with their mission and goals. Gaps between declared ideal state and lived current state close measurably. The DA's role here is enforcement and reinforcement — catching drift, surfacing misalignment, suggesting the next move.
 
-**Actualized** — The person is living their Human 3.0. Their daily life is the day-in-the-life preview they once reverse-engineered. Mission, goals, beliefs, strategies, creative output, relationships, and health are integrated. The DA still runs the hill-climb — the ideal state always evolves — but the gap is narrow and the motion is continuous.
+**Actualized** — The person is living their ideal state. Their daily life is the day-in-the-life preview they once reverse-engineered. Mission, goals, beliefs, strategies, creative output, relationships, and health are integrated. The DA still runs the hill-climb — the ideal state always evolves — but the gap is narrow and the motion is continuous.
 
 **Every LifeOS upgrade is measured against whether it moves someone along this progression.** A feature that does not serve Aware → Activated → Aligned → Actualized is a feature the system does not need.
 
@@ -108,17 +104,15 @@ The infrastructure serves the philosophy. If the philosophy is clear, the infras
 
 ```
 ~/.claude/                           # Claude Code native directory
-  CLAUDE.md                          # Operational instructions (directly edited)
-  settings.json                      # Runtime settings (directly edited)
-  .env                               # Secrets (gitignored; canonical env — see OPERATIONAL_RULES)
+  settings.json                      # Runtime settings (generated at SessionStart; edit settings.system.json or settings.user.json)
+  .env                               # Secrets (gitignored; canonical env — see PREFERENCES)
   hooks/                             # Event lifecycle hooks
   skills/                            # All skills, each with SKILL.md
   agents/                            # Agent definitions
   commands/                          # Custom commands
-  channels/                          # Channel integrations
   plugins/                           # Plugin integrations
   LIFEOS/                               # System docs, tools, user context
-    ALGORITHM/                       # Algorithm versions (LATEST + v*.md doctrine)
+    ALGORITHM/                       # Algorithm version history (LATEST marker, v*.md snapshots, changelog)
     TOOLS/                           # TypeScript utilities
     MEMORY/                          # Persistent memory stores
     USER/                            # User context (identity, contacts, projects)
@@ -128,99 +122,87 @@ The infrastructure serves the philosophy. If the philosophy is clear, the infras
 
 ## The Founding Principles
 
-These are the immutable design principles that govern all LifeOS development.
+Twelve beliefs every LifeOS subsystem answers to, in three groups of four. The principles page on the public docs site is written from this list; this list is the source and the site follows it. (Rewritten 2026-09-27 from the older eighteen-item list, which is in git history: several old items were features rather than principles, and the list had drifted from the thesis.)
 
-### 0. LifeOS is the Life Operating System
+### Purpose
 
-LifeOS is not a chatbot, not a dashboard, not a passive "AI scaffolding framework." LifeOS is the **Life Operating System** — the AI harness that moves you from current state to ideal state, built as an intent engineering platform: it manages the intent (TELOS, ISAs), memory, processes, and interfaces that let a human live and work with a DA as their primary interface. The DA is the interface. Pulse is the visible dashboard. LifeOS is the OS behind both. The target maturity level is AS3 on the [LifeOS Maturity Model](https://example.com/blog/personal-ai-maturity-model). The core loop is Current State → Ideal State via continuous hill-climbing. This principle is the root from which every other principle derives. Canonical thesis: `LIFEOS/DOCUMENTATION/LifeOs/LifeOsThesis.md`.
+#### 1. Current State → Ideal State
 
-### 1. Customization of an Agentic Platform for Achieving Your Goals
+LifeOS is the AI harness that moves you from your current state to your ideal state. Every task is that same move, whether it is shipping code, planning a trip, writing an essay or getting healthier, and every other principle serves it. It is also why LifeOS is neither a chatbot nor a dashboard: it is the operating system for that one loop across your whole life. Canonical thesis: `LIFEOS/DOCUMENTATION/LifeOs/LifeOsThesis.md`.
 
-LifeOS exists to help you accomplish your goals in life -- and perform the work required to get there. It democratizes access to personalized agentic infrastructure: a system that knows your goals, preferences, context, and history, and uses that understanding to help you more effectively. Generic AI starts fresh every time. Customized AI compounds intelligence with every interaction.
+#### 2. The Person Is the Point
 
-### 2. The Continuously Upgrading Algorithm (THE CENTERPIECE)
+The technology exists to improve one person's life, never the other way around. LifeOS is built to move people toward a life where a person defines themselves by what they create rather than by a job title, and a feature that does not help someone along that path is one the system does not need. Play and old dreams count as ideal state too; a system that only optimizes productivity has failed the person it serves. See § The Progression and § Technical Infrastructure Is Secondary above.
 
-This is the gravitational center of LifeOS -- everything else exists to serve it. LifeOS is built around a universal algorithm for accomplishing any task: **Current State -> Ideal State** via verifiable iteration. Cortex (the memory system) captures signals, the Hook System detects behavioral patterns, and all of it feeds back into improving The Algorithm itself. A system that cannot improve itself will stagnate.
+#### 3. Euphoric Surprise Is the Target
 
-### 3. Clear Thinking + Prompting is King
+Above every task's own ideal state sits one goal: you got what you wanted, in the right amount of time, for the right spend, and it was better than you expected. The spend follows the work: a one-line question finishes in seconds, and frontier work gets agents, audits, stronger models and days. How hard to go is read off the work and its evidence, never off a label, and your plain words ("go heavy", "quick pass") outrank the system's judgment.
 
-The quality of outcomes depends on the quality of thinking and prompts. Before any code, before any architecture -- there must be clear thinking. Understand the problem deeply before solving it. Define success criteria before building. Prompt engineering is real engineering.
+#### 4. One Assistant That Knows You
 
-### 4. Scaffolding > Model
+A single digital assistant becomes your main interface to AI. Yours carries your goals, your people, your preferences and your history, so two people running LifeOS end up with two different systems, and a generic assistant restarts from nothing each session while yours accumulates. This is the assistant described in The Real Internet of Things (2016), and AS3 on the LifeOS Maturity Model is the target.
 
-The system architecture matters more than the underlying AI model. A well-structured system with good scaffolding will outperform a more powerful model with poor structure. Build the scaffolding first, then add the AI.
+### Method
 
-### 5. As Deterministic as Possible
+#### 5. Intent + Context > Model
 
-Favor predictable, repeatable outcomes over flexibility. Same input produces same output. Behavior defined by code, not prompts. Version control tracks explicit changes. If it can be made deterministic, make it deterministic.
+Models are already very good at executing; what they lack is direction. Give the strongest model you have what you actually want (intent engineering, which is prompting's WHAT layer made into infrastructure, extending prompting rather than replacing it), the situation it is acting in (context), and good tools. A better model with a vague ask gains you little. TELOS holds your durable intent, an ISA holds the intent of one task, and memory holds the situation.
 
-### 6. Code Before Prompts
+#### 6. Articulate Done Before You Build
 
-Write code to solve problems, use prompts to orchestrate code. Prompts should never replicate functionality that code can provide. Code is cheaper, faster, and more reliable than prompts.
+Write down what done means before the work starts, as criteria a tool can check. Good criteria are hard to vary (Deutsch): every detail does a job, and removing one means it no longer describes done. That document is the ISA, and it is the hill the work climbs. A run is conjecture and refutation against it, which is the scientific method applied to ordinary work.
 
-### 7. Spec / Test / Evals First
+#### 7. No Evidence, No Claim
 
-Define expected behavior before writing implementation. Write tests before code. For AI components, write evals with golden outputs. If you cannot specify it, you cannot test it. If you cannot test it, you cannot trust it.
+Nothing is done until a tool shows it: a test, a probe, a screenshot, an eval. Every criterion carries an executable check, and the evidence ships with the work. "Should work" is banned. When the evidence isn't there, the honest answer is "I don't know" or "I haven't verified that," never a confident guess.
 
-### 8. UNIX Philosophy (Modular Tooling)
+#### 8. Prompt the Ideal State
 
-Do one thing well. Compose tools through standard interfaces. Each tool does one thing excellently. Tools chain together via standard I/O. Prefer many small tools over one monolithic system.
+A prompt describes the ideal state, the constraints and the tools, and leaves the method to the model. Step-by-step reasoning scripts hold a capable model below its ability and go stale as models improve (the Bitter Lesson). Four kinds of HOW stay, because a smarter model doesn't make them unnecessary: safety gates, verified gotchas, tool contracts and output formats. Full doctrine: `LIFEOS/RULES/Philosophy.md` § Ideal-State Prompting.
 
-### 9. ENG / SRE Principles ++
+### Engineering
 
-AI systems are production software. Version control for prompts and configurations. Monitoring and observability. Graceful degradation and fallback strategies. Apply the same rigor as any production system.
+#### 9. Code First, CLI Everywhere
 
-### 10. CLI as Interface
+If code can do it, code does it: code is cheaper, faster and gives the same answer every time. The build order is goal → deterministic code → a small CLI that does one thing well and composes with others → intents, which are prompts that drive the CLI → a skill that routes to the intents. Every operation can be run from the command line, so it can be scripted and tested.
 
-Every operation should be accessible via command line. CLI provides discoverability, scriptability, testability, and transparency. If there is no CLI command for it, you cannot script it or test it reliably.
+#### 10. Text Over Opaque Storage
 
-### 11. Goal -> Code -> CLI -> Prompts -> Agents
+State lives in plain text on the filesystem: Markdown, JSONL, YAML. No database where a text file will do, and no RAG: rich text with cross-references plus fast search gives what people want from embeddings without the loss or the complexity. Everything stays readable by you, by git and by the model. The exceptions are named in AD-9 below.
 
-The proper development pipeline: User Goal -> Understand Requirements -> Write Deterministic Code -> Wrap as CLI Tool -> Add AI Prompting -> Deploy Agents. Each layer builds on the previous. Skip a layer, get a shaky system.
+#### 11. Learn From Every Run
 
-### 12. Custom Skill Management
+Every run leaves a trail, and memory (Cortex) turns what happened and what was learned into changes to the system itself. When something goes wrong, the fix goes where the behavior lives: a rule, a hook, a skill, a gate, never a note to remember. A gate is never weakened to make a failure go away. Routing table: `LIFEOS/RULES/SelfHealing.md`.
 
-Skills are the organizational unit for all domain expertise. Self-activating, self-contained, composable, evolvable. Skills are how LifeOS scales -- each new domain gets its own skill.
+#### 12. Boundaries Are Built In
 
-### 13. Custom Memory System (Cortex)
+Three lines are drawn once and held by construction: what is private, what the assistant may do without asking, and what it trusts. System data and your data live in separate trees, and the private tree never reaches a public place. What the assistant may do unasked is one table, enforced in code where it can be and written down once where it can't. After it reads untrusted content, outbound and irreversible actions wait for your next word. Details: § System/User Separation below and `SystemUserBoundary.md`.
 
-Automatic capture and preservation of valuable work. Every session, every insight, every decision -- captured automatically. Memory makes intelligence compound. Without memory, every session starts from zero.
+---
 
-### 14. Custom Agent Personalities / Voices
-
-Specialized agents with distinct personalities for different tasks. Voice identity, personality calibration, specialization, autonomy levels. Personality is functional, not decorative.
-
-### 15. Science as Cognitive Loop
-
-The scientific method is the universal cognitive pattern: Goal -> Observe -> Hypothesize -> Experiment -> Measure -> Analyze -> Iterate. Falsifiability, pre-commitment, three-hypothesis minimum. Science is not a separate skill -- it is the pattern that underlies all systematic problem-solving.
-
-### 16. Permission to Fail
-
-Explicit permission to say "I don't know" prevents hallucinations. Fabricating an answer is far worse than admitting uncertainty.
-
-### 17. System/User Separation (Public-by-Construction, Three-Layer Enforcement)
+## System/User Separation (Public-by-Construction, Three-Layer Enforcement)
 
 The LifeOS live tree and the public release are structurally identical modulo a symlink — system data and user data live in two physically separate trees, joined at runtime. The separation is enforced at three independent layers; each catches drift the others would miss.
 
 **Physical layout (post-Phase-A→G migration, 2026-05-20→23):**
 - `~/.claude/` — public LifeOS SYSTEM tree (what ships on GitHub). Contains the symlink `LIFEOS/USER → ~/.config/LIFEOS/USER`.
-- `~/.config/LIFEOS/USER/` — private user-data git working tree (the user's own private USER-data repo). Mounted via symlink so Claude Code's `@`-import resolver reaches identity/TELOS/config files at session start.
-- `~/.config/LIFEOS/USER/MEMORY/` — durable subset of memory (KNOWLEDGE, WORK/<slug>/ISA.md, RELATIONSHIP, WISDOM, PLANS, RESEARCH, STATE/work.json, BOOKMARKS, REFERENCE, SKILLS, PROJECT, TEAMS, SYSTEMUPDATES, VERIFICATION) git-tracked in the user's private USER-data repo; ephemeral subset (OBSERVABILITY, STATE caches, LEARNING signals, SECURITY artifacts, VOICE event log, _BROWSER_STATE) gitignored locally.
+- `~/.config/LIFEOS/USER/` — private user-data git working tree (the user's own private USER-data repo). Mounted via symlink so the startup loader (`LIFEOS/TOOLS/StartupContext.ts`) reaches identity/TELOS/config files at session start.
+- `~/.config/LIFEOS/USER/MEMORY/` — durable subset of memory (KNOWLEDGE, WORK/<slug>/ISA.md, MEMENTO, WISDOM, PLANS, RESEARCH, STATE/work.json, BOOKMARKS, REFERENCE, SKILLS, PROJECT, TEAMS, SYSTEMUPDATES, VERIFICATION) git-tracked in the user's private USER-data repo; ephemeral subset (OBSERVABILITY, STATE caches, LEARNING signals, SECURITY artifacts, VOICE event log, _BROWSER_STATE) gitignored locally.
 
 **Four allowed access patterns** (any fifth pattern is a boundary violation):
 1. `LifeosConfig.load()` typed loader (`LIFEOS/TOOLS/LifeosConfig.ts`) — primary channel for identity, voice, integrations, paths
 2. Paths computed from `LifeosConfig.paths.userDir + relative` — never from literal `LIFEOS/USER/` strings in system code
-3. At-startup `@`-imports declared at the top of `~/.claude/CLAUDE.md` (CC does NOT follow transitive `@`-imports)
+3. Startup files declared once in `LIFEOS/TOOLS/StartupContext.ts`: the launcher, Tex and jobs append the Constitution, the identity files and the Preferences; subagents get a rules digest from the SubagentStart hook (CLAUDE.md, which @-imported them, is gone since 2026-11-06)
 4. HTTP/IPC via the Pulse server at `localhost:31337`
 
 **Three enforcement layers:**
-1. **Write-time** — `hooks/SystemFileGuard.hook.ts` (PreToolUse) blocks writes to SYSTEM files when content matches deny-list patterns. Fail-safe-open on hook errors. 19/19 tests pass. Primary defense.
-2. **PR-time** (Phase H, deferred) — GitHub Actions runs `DenyListCheck.ts` on every PR against the public repo.
-3. **Release-time** — the release tooling runs 23 gates (G1–G14 + G17 case-portability, G18 offensive-leak, G19 retired-capability leak, G20 root-runtime-state, G21 run-state leak, G22 staged refs, G23 placeholder leak, G24 foreign-data; G1–G14: zone deletion, identity grep, CF ID grep, trufflehog, .env strays, private tokens, ref integrity, private-skill refs, username-path leak, staging boot, dashboard leak, template-only USER/MEMORY, hidden-file leakage, critical-artifact presence). Backstop. Should consistently return zero findings if layers 1 and 2 are healthy.
+1. **Commit-time** — each private tree's git `pre-commit` hook runs the leak scan (`LIFEOS/TOOLS/githooks/StagedLeakScan.ts`, deny-list core `hooks/lib/system-file-guard-core.ts`) on the staged bytes and refuses a SYSTEM file that matches the deny-list patterns, whatever tool wrote it. It fails closed on a deny list that exists but cannot be used (a missing deny list, as on a public install, is not an error). Primary defense. The per-write SystemFileGuard it replaced is gone (`LIFEOS/DOCUMENTATION/Hooks/HookSystem.md` § Native enforcement).
+2. **PR-time** — the public repo's security workflow runs gitleaks and `.github/scripts/leak-scan.ts` on every push and pull request, and the release cut runs the same two scanners over its payload before anything is pushed.
+3. **Release-time** — every public release is cut from a pinned commit: the payload is exported from git objects through a hash-bound allowlist, and every check runs over it at once before anything is published (classification, the content scan beside the public repo's CI scanners, references and contract rules, a sandbox install boot on the host rather than a VM, needles, a two-vendor review, completeness and the Pulse sample proofs). A blocking finding or scan error stops the cut. The daily `/ic` summary remains advisory. Backstop. Should consistently return zero findings if layers 1 and 2 are healthy.
 
-**Two-repo sync** — there is no pre-push auto-sync git hook (stale claim corrected 2026-07-04). Both repos are committed, pushed, and version-tagged together by the private "push both repos" workflow (UpdateKaiRepo), which runs 4 boundary gates (USER-zone leak check, DenyListCheck, both-remotes-private confirmation, post-push HEAD verification).
+**Two-repo sync.** When an installation splits system and user data into repositories, release tooling checks the repository boundaries and verifies the pushed revisions.
 
-Configuration files (`settings.json`, `CLAUDE.md`, `LIFEOS_SYSTEM_PROMPT.md`) are directly edited; `settings.json` is split into `settings.system.json` (public) + `settings.user.json` (USER) merged at SessionStart by `LIFEOS/TOOLS/MergeSettings.ts`. Identity values live in `settings.json` under `daidentity` and `principal` keys; private skills read credentials via `LifeosConfig.ts` from `LIFEOS/USER/CONFIG/LIFEOS_CONFIG.toml`. Full contract: `LIFEOS/DOCUMENTATION/SystemUserBoundary.md`.
+`CONSTITUTION.md` is directly edited; `settings.json` is generated: it is split into `settings.system.json` (public) + `settings.user.json` (USER) merged at SessionStart by `LIFEOS/TOOLS/MergeSettings.ts`, and `LIFEOS/TOOLS/SettingsBackport.ts` first carries any direct edit of the generated file back into `settings.user.json`. Identity values live in `settings.json` under `daidentity` and `principal` keys; private skills read credentials via `LifeosConfig.ts` from `LIFEOS/USER/CONFIG/LIFEOS_CONFIG.toml`. Full contract: `LIFEOS/DOCUMENTATION/SystemUserBoundary.md`.
 
 ---
 
@@ -230,44 +212,49 @@ LifeOS injects instructions into Claude Code sessions through a 4-layer hierarch
 
 ```
 Layer 1: SYSTEM PROMPT (highest authority, survives compaction)
-  File: LIFEOS/LIFEOS_SYSTEM_PROMPT.md (via --append-system-prompt-file)
+  File: LIFEOS/CONSTITUTION.md (via --append-system-prompt-file)
   Contains: Constitutional rules -- identity, the unified output format (modes and
   their templates retired 2026-07-11), verification doctrine, hard prohibitions,
   operational rules, security protocol.
 
-Layer 2: CLAUDE.MD (user context, loaded natively, survives compaction)
-  File: ~/.claude/CLAUDE.md (directly edited)
-  Contains: Routing table only -- @-imports, where each subsystem doc lives,
-  pointers into {{PRINCIPAL_NAME}}'s identity/voice/TELOS/work content. ~75 lines.
+Layer 2: CONTEXT MAP (inside the system prompt, survives compaction)
+  File: none separate since 2026-11-06 (CLAUDE.md retired; the map is Constitution
+  § Context map, with the principal's own routes in Preferences § Context map;
+  every install, public or private, works the same way)
+  Contains: Routing table only -- where each subsystem doc lives,
+  pointers into the principal's identity/voice/TELOS/work content.
 
-Layer 3: @IMPORTED FILES (loaded with CLAUDE.md, survive compaction)
-  Files: PRINCIPAL_IDENTITY, DA_IDENTITY, PROJECTS, PRINCIPAL_TELOS,
-  LIFEOS_ARCHITECTURE_SUMMARY
-  Contains: Rich identity context, project routing, goals, system architecture map.
+Layer 3: STARTUP FILES (appended by StartupContext.ts on the lifeos launcher, Relay and Claude jobs; survive
+  compaction)
+  Files: what StartupContext.ts declares: the identity files and the
+  Preferences. A CLAUDE.md the user wrote may @-import one of them, and the
+  launcher then leaves that file to it so nothing loads twice. Everything
+  else loads on demand from the context map.
+  Contains: identity, operational rules, and whatever else the install keeps resident.
 
 Layer 4: DYNAMIC CONTEXT (session-specific, ephemeral, does NOT survive compaction)
   Injected by: LoadContext.hook.ts (SessionStart)
-  Contains: Relationship context, learning readback, active work summary.
+  Contains: Learning readback, advisory readback, work digest, active work summary. (Relationship-notes reader removed 2026-08-17 — no producer since 2026-05.)
 ```
 
 ### Design Principles
 
 1. **System prompt = constitution.** Behavioral invariants — identity, the unified output format, operational rules, verification doctrine, security protocol. Stable, cacheable. (Mode architecture and mode templates retired 2026-07-11.)
-2. **CLAUDE.md = routing table.** Where everything lives. @-imports plus on-demand pointers into subsystem docs and {{PRINCIPAL_NAME}}'s content. No constitutional rules here — those live in the system prompt.
-3. **@Imports = rich context.** Who you are, what you know, system architecture map.
+2. **Context map = routing table.** Where everything lives (Constitution § Context map, the principal's routes in Preferences § Context map). On-demand pointers into subsystem docs and the principal's content. No constitutional rules here — those live in the system prompt.
+3. **Startup files = rich context.** Who you are and how you work: the identity files and the Preferences, appended by `LIFEOS/TOOLS/StartupContext.ts` on the `lifeos` launcher, Relay and Claude jobs, with subagents getting its digest; a plain `claude` launch loads none of them (the CLAUDE.md @-imports retired 2026-11-06).
 4. **Dynamic context = session state.** What happened recently. Rebuilt each session.
-5. **Compaction recovery is harness-native.** The harness carries a summary plus unsummarized context into the next window, and CLAUDE.md `@`-imports re-supply identity/architecture context every session. (The former `RestoreContext.hook.ts` PostCompact hook was removed 2026-05-06 — no hook handles compaction.)
-6. **System prompt is primary-agent only.** Subagents get their agent definition body, not core LifeOS rules.
+5. **Compaction recovery is harness-native.** The harness carries a summary plus unsummarized context into the next window, and the startup files (`LIFEOS/TOOLS/StartupContext.ts`) re-supply identity context every session. (The former `RestoreContext.hook.ts` PostCompact hook was removed 2026-05-06 — no hook handles compaction.)
+6. **System prompt is primary-agent only.** Subagents get their agent definition body plus a Preferences rules digest from `hooks/SubagentRules.hook.ts`, not the Constitution.
 
 ### Key File Paths
 
 | File | Purpose |
 |------|---------|
-| `LIFEOS/LIFEOS_SYSTEM_PROMPT.md` | Constitutional rules (system prompt layer) |
-| `~/.claude/CLAUDE.md` | Routing table — @-imports + subsystem pointers (directly edited) |
-| `~/.claude/settings.json` | Runtime settings (directly edited) |
+| `LIFEOS/CONSTITUTION.md` | Constitutional rules (system prompt layer) |
+| `LIFEOS/TOOLS/StartupContext.ts` | The startup files the launcher, Relay and Claude jobs load; a plain `claude` launch loads none (CLAUDE.md retired 2026-11-06) |
+| `~/.claude/settings.json` | Runtime settings, generated at SessionStart by `LIFEOS/TOOLS/MergeSettings.ts` from `settings.system.json` + `LIFEOS/USER/CONFIG/settings.user.json`; direct edits are carried back into the user overlay by `LIFEOS/TOOLS/SettingsBackport.ts` |
 | `LIFEOS/TOOLS/lifeos.ts` | Launcher -- wires `--append-system-prompt-file` |
-| `hooks/LoadContext.hook.ts` | Injects startup files + dynamic context |
+| `hooks/LoadContext.hook.ts` | Injects dynamic session context only (learning and advisory readback, work digest); the startup files load through `StartupContext.ts` |
 
 ---
 
@@ -277,50 +264,51 @@ Each subsystem has its own detailed documentation. This section provides orienta
 
 ### The Algorithm
 
-**The 7-phase execution engine at the center of LifeOS.**
+**The outcome-driven execution engine at the center of LifeOS.**
 
-Transitions from CURRENT STATE to IDEAL STATE via verifiable Ideal State Criteria (ISC). The 7-station phase walk and the interactive/loop/optimize mode system are RETIRED (2026-07-14 and 2026-07-11 — kept in `LIFEOS/ALGORITHM/archive/` as lineage): a run scopes, climbs, and closes claims on tool evidence, with spend discovered from the work. The Algorithm is versioned independently and self-improves through accumulated learning signals.
+Transitions from CURRENT STATE to IDEAL STATE via verifiable Ideal State Criteria (ISC). The 7-station phase walk and the interactive/loop/optimize mode system are RETIRED (2026-07-14 and 2026-07-11 — kept in `LIFEOS/ALGORITHM/archive/` as lineage): a run scopes, climbs, and closes criteria on tool evidence, with spend discovered from the work. The Algorithm is versioned independently and self-improves through accumulated learning signals.
 
 - **Version:** whatever `LIFEOS/ALGORITHM/LATEST` says — the single source of truth; never pinned here (stale pins in this doc shipped three contradictory version facts, caught by the 2026-07-29 release audit)
-- **Location:** `LIFEOS/ALGORITHM/` (canonical pointer: `LATEST` → `v{X.Y.Z}.md`)
+- **Location:** `LIFEOS/CONSTITUTION.md` (§ The Algorithm, § A run is complete when, § Run contracts); `LIFEOS/ALGORITHM/` keeps version history only (`LATEST` marker, `v*.md` snapshots, `changelog.md`)
 - **Full doc:** `LIFEOS/DOCUMENTATION/Algorithm/AlgorithmSystem.md`
 - **Doctrine highlights (historical, v6.11.0-era — the E-tier and mode mechanics below were retired 2026-07-11 with the tier system; kept as lineage):** twelve-section ISA in fixed order; closed enumeration of thinking capabilities; Capability-Name Audit Gate (phantom names = CRITICAL FAILURE); ID-stability rule (ISC IDs never re-number on edit); Forge audit-mode cross-vendor audit OPTIONAL at E4/E5 in VERIFY, at the Algorithm's discretion (Rule 2a). **v6.11.0 addition — Tier-Scaled Delegation Effort:** the Algorithm tier scales the effort level of spawned agents (the layer where effort is programmable — a hook cannot set main-loop effort per turn); E1 low → E5 ultracode-by-composition (Workflow orchestration + xhigh agents, reproducing `/effort ultracode`). Selected at the PLAN Delegation Gate; mirror table in `capabilities.md`. The v6.10.0 property-testing doctrine remains a separate unpromoted candidate. **v6.9.0 — Resume After Complete:** an edit landing on a `phase: complete` ISA with body diff triggers deterministic auto-rewind to `phase: learn`, increments `iteration`, writes `resumed_at` + `resumed_from_phase: complete` to frontmatter, appends a Decisions row, and appends to `MEMORY/OBSERVABILITY/isa-rework.jsonl`. **v6.8.0:** Frame-Drift Check at VERIFY (three-test rubric T1/T2/T3 + Forge audit-mode adversarial second pass at E4/E5). **v6.7.0:** Context Sufficiency as universal LifeOS principle (Density Gate, Sufficiency Check, PLAN-entry Refresh, NATIVE-mode ambiguity flag).
 
-### The Router (RETIRED 2026-07-11)
+### The Router
 
-**The prompt-comprehension and execution-posture layer — history only.** Retired 2026-07-11 when mode/tier classification (MINIMAL/NATIVE/ALGORITHM, E1–E5) was abolished system-wide; there is no successor classifier.
+**Which model each agent runs, and how to ask for it by name.** An agent is named for the model it runs, its lane resolves in the one registry, and the helper spawns the right vendor at the stated reasoning effort. Who runs each piece of work is decided by the session model from PREFERENCES § Routing: the per-prompt classifier, the learned heads, the written-route check and the route trail were retired on 2026-11-10 as overengineered. Named as a system 2026-09-10.
 
-It used to turn a raw prompt into a posture: mode, effort tier, the stated goal, the model rung, and which agent/vendor runs the work, via four stages — classify (`TheRouter.hook.ts`, deleted 2026-07-11), route the effort, select the model, dispatch the agent. Spend is now discovered from the work itself rather than predicted up front. What survives is model routing only: the four-level `EFFORT_MODEL` abstraction in `LIFEOS/TOOLS/models.ts`, read by `LIFEOS/TOOLS/Inference.ts` for utility inference. Nothing injects a model at dispatch — a dispatch that omits `model` inherits the session default, which IS the intended carrier; `hooks/AgentInvocation.hook.ts` only observes and logs each dispatch's resolved model to `subagent-events.jsonl`.
-
-- **Status:** Retired 2026-07-11 (named + documented 2026-07-01; classifier deleted with the mode/tier abolition)
-- **Location (surviving model routing):** `LIFEOS/TOOLS/models.ts`, `hooks/AgentInvocation.hook.ts`, `LIFEOS/TOOLS/Inference.ts`
-- **Full doc (history only):** `LIFEOS/DOCUMENTATION/Router/RouterSystem.md`
+- **Registry:** `LIFEOS/TOOLS/models.ts` — `EFFORT_MODEL` (Claude tier per level), `CROSS_VENDOR` (every non-Anthropic lane, keyed by agent name), `INTELLIGENCE_AGENT` (spoken level → agent; "max intelligence" → Fable today)
+- **Resolution at dispatch:** `hooks/AgentInvocation.hook.ts`, `LIFEOS/TOOLS/HookBridge.ts codex-lanes`, the LifeOSHooks plugin `agent.spawn` (draws the 🤖 DISPATCH line); helpers `LIFEOS/TOOLS/CodexProgress.ts --lane` (codex lanes) and `LIFEOS/TOOLS/GeminiProgress.ts --lane` (Google lanes Neon and Carbon). Gemini 4 Argon is retired.
+- **Mix:** `LIFEOS/TOOLS/ModelMix.ts` → the rung ladder mix
+- **Stray-process reaper:** `LIFEOS/TOOLS/SessionTree.ts` → a session's leaked work processes found and stragglers killed; agents and workflows are drawn by Claude Code's own /tasks, /workflows and agent panel (2026-10-11)
+- **CLI:** `bun LIFEOS/ROUTER/Router.ts lanes | resolve <phrase> | status | models`
+- **Full doc:** `LIFEOS/DOCUMENTATION/Router/RouterSystem.md`
 
 ### Ledger
 
 **The change-tracking system: how every change gets the right version, every version number stays coherent, and every change — system edit or estate deploy — leaves a queryable record.** Named Ledger 2026-07-06, demoted to an unnamed convention 2026-07-12, revived 2026-07-19 at 2.0.0 when the scope grew estate-wide (versioning + update registry + integrity gate + drift tooth + doc freshness + deploy events + Pulse read surface). Canonical doc: `LIFEOS/DOCUMENTATION/Ledger/LedgerSystem.md`. Design boundary: Ledger is the record and the read surface, never an orchestration layer.
 
-Every live version identifier is exactly three levels, **`Major.Feature.Patch`** — the OS umbrella (`LIFEOS/VERSION`), the Algorithm, the system prompt, the ISA Format spec, Memory, every skill's `version:`, every hook's `@version`, and every living doc's `version:`. The middle number is **Feature**, not "minor." Gates: Major = human conversation before the bump; Feature = one-line confirm at ship time; Patch = auto-applies with a visible notice. Historical changelog entries stay as recorded — no back-filling. The standing rule's system home is `Ledger/LedgerSystem.md` § The scheme — not `OPERATIONAL_RULES.md`, which is a per-principal USER file shipped as a stub (public PR #1672, @anikinsasha).
+Every live version identifier is four levels, **`Major.Minor.Feature.Patch`** — the OS umbrella (`LIFEOS/VERSION`), the Algorithm, the system prompt, the ISA Format spec, Memory, every skill's `version:`, every hook's `@version`, and every living doc's `version:`. Minor is a release the principal names, never classified from a diff. Gates: Major = human conversation before the bump; Minor = human-gated like major; Feature = one-line confirm at ship time; Patch = auto-applies with a visible notice. Historical changelog entries stay as recorded — no back-filling. The standing rule's system home is `Ledger/LedgerSystem.md` § The scheme — not `PREFERENCES.md`, which is a per-principal USER file shipped as a stub (public PR #1672, @anikinsasha).
 
 Two granularities of the same fact: the **OS umbrella** rolls up every substantive change, while **component lines** (Algorithm, system prompt, skills, hooks, docs, ISA Format, Memory) bump independently and roll into it — which is why a single skill edit bumps both the skill's `version:` and `LIFEOS/VERSION`.
 
-**Living-doc versioning (added 2026-07-12)** — every living Markdown doc carries a frontmatter `version:`, spanning BOTH private repos. The single scope authority is the release skill's `DocVersionScope` tool: system repo = `LIFEOS/DOCUMENTATION/**` + `LIFEOS/RULES/**`; user repo = all tracked `*.md`. Excluded: MEMORY/CACHE/Backups archives (back-stamping records is revisionism), generated derivatives (`generator:`/`derived_from:` — they inherit from their source), basename `CLAUDE.md` (the OS umbrella is its version), `CUSTOMIZATIONS/ARBOL/` (own repo), and everything already component-versioned. Baselines were seeded from real git lineage by `SeedDocVersions.ts` (creation → 1.0.0; non-migration commit → patch; commit adding a new `## ` section → feature; `git log --follow`, never combined with `--reverse` — they're silently incompatible). `BumpDocVersions.ts` applies the same new-H2-→-feature rubric deterministically at sync time (never auto-major), with a self-bump guard so a version-line-only diff never re-bumps; both the doc seeder and bumper run inside `UpdateKaiRepo --bump` exactly like skills and hooks.
+**Living-doc versioning (added 2026-07-12)** — every living Markdown doc carries a frontmatter `version:`, spanning BOTH private repos. The single scope authority is the release skill's `DocVersionScope` tool: system repo = `LIFEOS/DOCUMENTATION/**` + `LIFEOS/RULES/**`; user repo = all tracked `*.md`. Excluded: MEMORY/CACHE/Backups archives (back-stamping records is revisionism), generated derivatives (`generator:`/`derived_from:` — they inherit from their source), tracked symlinks (aliases of renamed docs), basename `CLAUDE.md` (the OS umbrella is its version), component repositories, and everything already component-versioned. The release versioning step runs the doc seeder and bumper alongside skill and hook versioning.
 
-The flow per change: `ClassifyChange.ts` (diff → `patch | feature | major`; major always human-gated) → `UpdateLifeosVersion.ts` (bump the umbrella) → `Bump{Algorithm,SystemPrompt,Hook,Skill,Doc}Versions.ts` (roll the touched component lines — runs automatically inside `UpdateKaiRepo --bump`) → `CreateUpdate.ts` (append to the update registry at `MEMORY/SYSTEMUPDATES/`) → `UpdateKaiRepo.ts --bump` (verified two-repo private sync + tag; refuses feature/major without a fresh integrity stamp). Orchestrated by the release skill's VersionBump workflow (`/vb`), which sequences `/ud` docs-update and `/ic` integrity by tier; `hooks/VersionDrift.hook.ts` nags on unbumped core drift; `rc` cuts a release candidate.
+Classify the change and bump affected versions, then record it with `CreateUpdate.ts`. Rebuild the registry index from the recorded changes.
 
-**Estate extension (2.0.0, 2026-07-19):** every gated deploy across the estate (sites, apps, Arbol workers) records an event via `LIFEOS/TOOLS/LedgerDeployEvent.ts` → `MEMORY/SYSTEMUPDATES/deploys.jsonl` (project, target, domain, git SHA, project version, ok/fail). Per-project versioning convention: repo-root `VERSION` or `package.json` version, resolved best-effort at deploy time — absence never blocks, the SHA is always recorded. Pulse's Ledger page is the read surface over registry + deploys + current versions + drift + integrity stamps.
+**Estate extension (2.0.0, 2026-07-19):** every gated deploy across the estate (sites, apps, Workflows workers) records an event via `LIFEOS/TOOLS/LedgerDeployEvent.ts` → `MEMORY/SYSTEMUPDATES/deploys.jsonl` (project, target, domain, git SHA, project version, ok/fail). Per-project versioning convention: repo-root `VERSION` or `package.json` version, resolved best-effort at deploy time — absence never blocks, the SHA is always recorded. Pulse's Ledger page is the read surface over registry + deploys + current versions + drift + integrity stamps.
 
-Operation vocabulary, never conflated: **UpdateKaiRepo** = private sync + tag (versioning's terminal step, everyday sensitivity) · **CreateShadowRelease** = "cut" (stage + gates, no push) · **CreateRelease** = "publish" to the public repo (extremely sensitive, explicit go-ahead). "Cut" never means "publish"; private-sync ≠ cut ≠ publish.
+Repository synchronization, candidate verification, and publication are separate release operations. A candidate cut verifies the payload before publication.
 
 - **Status:** Active subsystem (Ledger 2.0.0, revived 2026-07-19)
-- **Location:** the release skill's tools (`ClassifyChange`, `UpdateLifeosVersion`, `BumpAlgorithmVersion`, `BumpSystemPromptVersion`, `BumpHookVersions`, `BumpSkillVersions`, `DocVersionScope`, `SeedDocVersions`, `BumpDocVersions`, `CreateUpdate`, `UpdateIndex`, `UpdateKaiRepo`) + `LIFEOS/TOOLS/LedgerDeployEvent.ts` + `hooks/VersionDrift.hook.ts` + `LIFEOS/VERSION` + the registry at `MEMORY/SYSTEMUPDATES/`
+- **Location:** `LIFEOS/TOOLS/CreateUpdate.ts` + `LIFEOS/TOOLS/UpdateIndex.ts` (both moved out of the release skill so the registry + INDEX regenerate on every install — public issue #1954, @pybe) + `LIFEOS/TOOLS/LedgerDeployEvent.ts` + `hooks/VersionDrift.hook.ts` + `LIFEOS/VERSION` + the registry at `MEMORY/SYSTEMUPDATES/`
 - **Full doc:** `LIFEOS/DOCUMENTATION/Ledger/LedgerSystem.md`
 
 ### Skill System
 
 **Composite skills are the organizational unit for all domain expertise.**
 
-Each skill lives in `~/.claude/skills/<Skillname>/` with a mandatory `SKILL.md` defining triggers, workflows, and tools. Skills self-activate based on user intent via `USE WHEN` descriptions parsed by Claude Code. **Naming encodes the public/private boundary** — public skills use `TitleCase` (templated, safe, ships in LifeOS public release); private skills use `_ALLCAPS` with a leading underscore (anything personal, identity-bound, customer-bound, or environment-specific; excluded from release tooling via `skills/_*/**` in `hooks/lib/containment-zones.ts`). Within a skill, sub-files (workflows, references, tools) always use `TitleCase` regardless of the parent skill's form.
+Each skill lives in `~/.claude/skills/<Skillname>/` with a mandatory `SKILL.md` defining triggers, intents, and tools. Skills self-activate based on user intent via `USE WHEN` descriptions parsed by Claude Code. **Naming encodes the public/private boundary** — public skills use `TitleCase` (templated, safe, ships in LifeOS public release); private skills use `_ALLCAPS` with a leading underscore (anything personal, identity-bound, customer-bound, or environment-specific; excluded from release tooling via `skills/_*/**` in `hooks/lib/containment-zones.ts`). Within a skill, sub-files (intents, references, tools) always use `TitleCase` regardless of the parent skill's form.
 
 - **Status:** Active
 - **Location:** `~/.claude/skills/`
@@ -330,7 +318,7 @@ Each skill lives in `~/.claude/skills/<Skillname>/` with a mandatory `SKILL.md` 
 
 **Event-driven automation infrastructure across the session lifecycle.**
 
-Hooks are executable scripts (TypeScript) that run automatically in response to Claude Code events: SessionStart, PreToolUse, PostToolUse, UserPromptSubmit, Stop, SessionEnd, PreCompact, PostCompact, PermissionRequest, and more. Most hooks run asynchronously and fail gracefully. Security is one consolidated hook: `Safety.hook.ts` dispatches by `hook_event_name` — PermissionRequest path auto-approves safe shapes via the shape classifier in `lib/safety-classifier.ts` (DANGEROUS_PATTERNS / CREDENTIAL_PATHS / INJECTION_SHAPES / READ_ONLY_COMMAND_PATTERNS / SEARCH_TOOLS / DEV_BINARIES / TRUSTED_PREFIXES + a shell-aware single-quote pre-pass that distinguishes data from execution); PostToolUse path on WebFetch/WebSearch annotates external content with the "treat as data" header plus an `[INJECTION SHAPE DETECTED: ...]` marker when the shared INJECTION_SHAPES catalog matches. All hooks emit structured events to `events.jsonl` for observability. Includes RTK (Rust Token Killer) integration via ContextReduction hook -- transparently rewrites Bash commands through `rtk` for 60-90% token savings on dev operations.
+Hooks are executable scripts (TypeScript) that run automatically in response to Claude Code events: SessionStart, PreToolUse, PostToolUse, UserPromptSubmit, Stop, SessionEnd, PreCompact, PostCompact, PermissionRequest, and more. Most hooks run asynchronously and fail gracefully. No hook decides whether a tool call may run or tags what a tool returned. Refusals come from native `permissions.deny` and `ask` rules, git's own hooks and the subagent Seatbelt profile (see Security below), and permission prompts from Claude Code's own engine. The per-call hook layer (`PreToolGuard`, `Safety.hook.ts`, `TaintGuard` and the rest) was deleted 2026-10-24. Hooks remain for LifeOS function: context loading, skill routing, statusline, voice, memory, ISA rendering, Vigil. All hooks emit structured events to `events.jsonl` for observability. The LifeOSHooks plugin does the RTK (Rust Token Killer) rewrite, transparently routing Bash commands through `rtk` for 60-90% token savings on dev operations (the ContextReduction hook was retired 2026-10-24).
 
 - **Status:** Active (LifeOS 5.0.0)
 - **Location:** `~/.claude/hooks/`
@@ -341,25 +329,24 @@ Hooks are executable scripts (TypeScript) that run automatically in response to 
 
 **File-system-based persistent knowledge across sessions, with an autonomic mutation loop on top.** Named Cortex 2026-08-01; canonical doc `Memory/MemorySystem.md`.
 
-Two storage layers: LifeOS MEMORY (`LIFEOS/MEMORY/`) for structured, hook-driven, entity-based captures, and Auto-Memory (`projects/<project>/memory/`) for unstructured learnings and reference material. The Knowledge Archive (`MEMORY/KNOWLEDGE/`) has 4 entity types (People, Companies, Ideas, Research) with strict schemas, browsable MOC dashboards, and topic-as-tag organization.
+Two storage layers: LifeOS MEMORY (`LIFEOS/MEMORY/`) for structured, hook-driven, entity-based captures, with Claude Code's built-in auto-memory (`projects/<project>/memory/`) disabled by design, so LifeOS MEMORY is the only live layer. The Knowledge Archive (`MEMORY/KNOWLEDGE/`) has 4 entity types (People, Companies, Ideas, Research) with strict schemas, browsable MOC dashboards, and topic-as-tag organization.
 
-**Autonomic Loop (2026-05-22→24)** — architectural concepts (turn-cadence reviewer, cap-as-prompt, set-overwrite writes, debounced cancellable scheduler) reimplemented natively in TypeScript/Bun. Zero runtime dependency on third-party agent frameworks. A typed-item registry (`memory | idea | knowledge | proposal`) discriminates storage path, load timing, mutation tier, and write mode. A turn-gated reviewer (`LIFEOS/TOOLS/MemoryReviewer.ts`) fires when `turn_count ≥ 8 ∧ minutes_since_last_review ≥ 30 ∧ idle_minutes ≥ 2` — `hooks/MemoryReviewFire.hook.ts` (Stop; absorbed the MemoryReviewTrigger cadence gate 2026-07-11) spawns the reviewer subprocess env-scrubbed for subscription billing. The reviewer reads recent conversation, emits typed items in a single pass, and `LIFEOS/TOOLS/MemorySystem.ts add(item)` routes by type. Four mutation tiers gate writes: **A** auto set-overwrite to hot-layer `_MEMORY.md` files (48 entries × 256 chars each); **B** logged-append to PROJECTS/CONTACTS/KNOWLEDGE/IDEAS with `tier-b-writes.jsonl` audit; **C** propose-only via `pending-proposals.jsonl` queued for principal review (high-confidence ≥0.70 auto-applies; the Telegram reply surface was removed with the Telegram integration 2026-07-15 — pending rows surface via Pulse and the 🧠 MEMORY line); **D** untouchable (everything else — `.env`, `settings.json`, hooks, code, `CLAUDE.md`, `Algorithm/`, `skills/`). Per-turn BM25 retrieval over the typed-item corpus injects `## RELEVANT MEMORY` into every prompt's LifeOS CONTEXT block (remote channels via `buildLifeosContextBlock`; CLI as a `<lifeos-ground>` block via the MemoryTurnStart hook — the CLI leg was a documented-but-unwired gap until 2026-07-23, public issue #1573, @christauff). Read-only status: `bun LIFEOS/TOOLS/MemoryStatus.ts`.
+**Autonomic Loop (2026-05-22→24)** — architectural concepts (turn-cadence reviewer, cap-as-prompt, set-overwrite writes, debounced cancellable scheduler) reimplemented natively in TypeScript/Bun. Zero runtime dependency on third-party agent frameworks. A typed-item registry (`memory | idea | knowledge | proposal`) discriminates storage path, load timing, mutation tier, and write mode. A turn-gated reviewer (`LIFEOS/TOOLS/MemoryReviewer.ts`) fires when `(turn_count ≥ 8 ∨ hours_since_last_review ≥ 24) ∧ minutes_since_last_review ≥ 30`, with no idle condition — `hooks/MemoryReviewFire.hook.ts` (Stop; absorbed the MemoryReviewTrigger cadence gate 2026-07-11) spawns the reviewer subprocess env-scrubbed for subscription billing. The reviewer reads recent conversation, emits typed items in a single pass, and `LIFEOS/TOOLS/MemorySystem.ts add(item)` routes by type. Four mutation tiers gate writes: **A** auto set-overwrite to hot-layer `_MEMORY.md` files (48 entries × 256 chars each); **B** logged-append to PROJECTS/CONTACTS/KNOWLEDGE/IDEAS with `tier-b-writes.jsonl` audit; **C** propose-only via `pending-proposals.jsonl` queued for principal review (nothing auto-applies since 2026-10-08, every proposal kind maps to `null` in `memory-review.json`; the Telegram reply surface was removed with the Telegram integration 2026-07-15 — pending rows surface via Pulse and the 🧠 MEMORY line); **D** untouchable (everything else — `.env`, `settings.json`, hooks, code, `CLAUDE.md`, `Algorithm/`, `skills/`). Per-turn BM25 retrieval over the typed-item corpus injects `## RELEVANT MEMORY` into every prompt's LifeOS CONTEXT block (remote channels via `buildLifeosContextBlock`; CLI as a `<lifeos-ground>` block via the MemoryTurnStart hook — the CLI leg was a documented-but-unwired gap until 2026-07-23, public issue #1573, @christauff). Read-only status: `bun LIFEOS/TOOLS/MemoryStatus.ts`.
 
 **Curation, recoverability & visibility (2026-06-06, Hermes/Honcho parity)** — the reviewer runs in **curation mode**: it reads current entries + recent conversation and returns the full desired set via `op:"set"` (REPLACE) — forgetting is omission, contradictions supersede, ≥80%-full consolidates first (kills the `EAT_CAP` cap-jam permanently). `MemoryWriter.setEntries` carries an in-lock catastrophic-shrink guard (`ESUSPECT_SHRINK`: blocks near-empty / mass-delete-without-additions, allows honest consolidation) and snapshots the prior file to a 30-deep ring (`memory-snapshots/`) before every write — recover via `LIFEOS/TOOLS/MemoryRestore.ts`. Visibility is change-only and hook-fed: `hooks/MemoryDeltaSurface.hook.ts` (UserPromptSubmit) injects `<lifeos-memory-delta>` → a verbatim `🧠 MEMORY: +N learned · −M dropped` output line ONLY when the loop adjusted memory, and `<lifeos-memory-health>` → a `🩺 MEMORY HEALTH:` line when `memory-health.jsonl` is CRITICAL (nags until fixed). `LIFEOS/TOOLS/MemoryHealthCheck.ts` (run on Stop by `hooks/MemoryHealthGate.hook.ts`, all in `settings.system.json`) adds cap-pressure + reviewer-failure (`EAT_CAP`) detection. The continuous `🧠 MEM` statusline remains the always-on heartbeat. Supersedes the 2026-05-28 `<autonomic-memory>` banner + every-turn heartbeat enforcement (both removed).
 
 **Proposal subtypes (P1 2026-05-25)** — proposal type carries a `target_kind` discriminator covering 8 curated-context file classes: `identity`, `style`, `definition`, `canonical-content`, `resume`, `operational-rule`, `projects`, `contacts`. Reviewer prompt teaches the model when to emit each subtype; `MemorySystem.add` validates `(target_kind, target_file)` against the closed allowlist in `PROPOSAL_KIND_TO_FILES` (`LIFEOS/TOOLS/MemoryTypes.ts`); the proposal surfacer renders a `[kind]` badge in the proposal header; `MemoryStatus` groups pending by subtype. Backwards-compatible — proposals without `target_kind` infer via `inferProposalKind()` from `target_file`. The canonical curation coverage matrix (which files are touched by which pipeline, manual-only carve-outs, per-content SLAs, roadmap to P2 TELOS loop / P3 WISDOM loop) lives at `LIFEOS/DOCUMENTATION/Memory/CurationCoverage.md`.
 
-**Session rename CLI (P1 2026-05-25)** — `LIFEOS/TOOLS/SessionRename.ts` updates the `sessionName` field in `work.json` and the per-UUID entry in `session-names.json` for any session, without touching the slug, ISA path, or work directory. Sessions are auto-named verbatim from the first prompt at creation; this CLI lets the principal (or {{DA_NAME}} on demand) clean up a label when the conversation pivots topics. Usage: `bun SessionRename.ts <slug> "<new name>"` / `--uuid` / `--latest` / `list`.
+**Session rename CLI (P1 2026-05-25)** — `LIFEOS/TOOLS/SessionRename.ts` updates the `sessionName` field in `work.json` and the per-UUID entry in `session-names.json` for any session, without touching the slug, ISA path, or work directory. Sessions are auto-named verbatim from the first prompt at creation; this CLI lets the principal (or the DA on demand) clean up a label when the conversation pivots topics. Usage: `bun SessionRename.ts <slug> "<new name>"` / `--uuid` / `--latest` / `list`.
 
-- **Version:** 8.2.0 (P1 proposal subtypes + session-rename landed 2026-05-25; autonomic loop + health gate + indicator preserved from 8.1)
-- **Location:** `LIFEOS/MEMORY/` + `projects/*/memory/` + hot-layer at `LIFEOS/USER/PRINCIPAL/PRINCIPAL_MEMORY.md` and `LIFEOS/USER/DIGITAL_ASSISTANT/DA_MEMORY.md`
+- **Location:** `LIFEOS/MEMORY/` + hot-layer at `LIFEOS/USER/PRINCIPAL/PRINCIPAL_MEMORY.md` and `LIFEOS/USER/DIGITAL_ASSISTANT/DA_MEMORY.md`
 - **Full doc:** `LIFEOS/DOCUMENTATION/Memory/MemorySystem.md`
 
 ### Agent System
 
 **Three distinct agent systems that serve different purposes.**
 
-Task Tool Subagent Types are pre-built agents in Claude Code (Architect, Engineer, Explore, etc.) for internal workflow use. `BrowserAgent`, `UIReviewer`, `QATester`, `Artist`, `Algorithm`, and `Anvil` (Kimi K2.6) were removed 2026-06-10 by principal directive — browser validation runs through the **Interceptor** skill (real Chrome, no CDP fingerprint). Cross-vendor agents extend coverage: **Forge** (OpenAI-family GPT-5.6 Sol via `codex exec`) writes production-grade code in **build mode** and runs the optional cross-vendor **audit mode** in VERIFY when the Algorithm elects it (Algorithm Rule 2a — discretionary, not a mandatory gate; the former standalone Cato agent folded into Forge audit mode 2026-06-17; the E-tier election thresholds retired with the tier system 2026-07-11). Named Agents are persistent identities with backstories and ElevenLabs voices for recurring work. Custom Agents are dynamic compositions via ComposeAgent from base traits. The word "custom" is the routing trigger -- when the user says "custom agents," invoke the Agents skill, never Task tool subagent types. Background agents are supervised by the Agent Watchdog (`Tools/AgentWatchdog.ts`) — a Monitor-tool script that detects hung agents via tool-activity.jsonl silence, auto-triggered by the Pulse agent-guard hook.
+Task Tool Subagent Types are pre-built agents in Claude Code (Architect, Engineer, Explore, etc.) for internal workflow use. `BrowserAgent`, `UIReviewer`, `QATester`, `Artist`, `Algorithm`, and `Anvil` (Kimi K2.6) were removed 2026-06-10 by principal directive — browser validation runs through the **Interceptor** skill (your own real Chrome, to verify your own pages). Cross-vendor agents extend coverage: **Astra** (OpenAI flagship via `codex exec`) writes production-grade code in **build mode** and runs the optional cross-vendor **audit mode** in VERIFY when the Algorithm elects it (discretionary, not a mandatory gate; the former standalone Cato agent folded in 2026-06-17 and the Forge agent folded into Astra 2026-09-10). **Opus** (Anthropic `opus`, in-process) is the same two modes on our own lineage. Named Agents are the file-backed agents under `agents/` (a pinned model, a `tools:` allowlist and an outcome-first contract) and carry no persona or voice. The old `Agents` composition skill (ComposeAgent, Traits.yaml) was retired; a "custom agent" today is an inline brief launched with `general-purpose`, never a bare Task-tool subagent type. Background agents are supervised by the Agent Watchdog (`LIFEOS/TOOLS/AgentWatchdog.ts`) — a Monitor-tool script that detects hung agents via tool-activity.jsonl silence, run by hand since the Pulse agent-guard hook was retired (2026-10-01). The time budget is no longer enforced per tool call (the AgentBudget hook was retired 2026-10-24): agents are sized to finish in about 30 minutes, a fan-out that needs deadlines runs as a Workflow, which owns them, and nothing a session starts may detach.
 
 - **Status:** Active
 - **Location:** `~/.claude/agents/`
@@ -367,89 +354,86 @@ Task Tool Subagent Types are pre-built agents in Claude Code (Architect, Enginee
 
 ### Delegation System
 
-**RETIRED 2026-07-21 (BPE capability-surfacing cleanup).** The Delegation skill and its patterns doc hand-maintained a manual of harness capabilities that rotted against the live tool surface (retired dispatch/team APIs, turn caps, effort tiers). Capability existence is surfaced natively — tool schemas in context every turn, skill USE WHEN listings, agent rosters, ToolSearch. LifeOS keeps only what the harness can't know: election rules and spend facts (Algorithm §Spend), the fork-reviewer clause (claim 11), dispatch/model rules (OPERATIONAL_RULES § Model selection; carrier facts in `LIFEOS/TOOLS/models.ts`). The `retired-tokens` /ic check blocks the rot class from returning.
+**RETIRED 2026-07-21 (BLE capability-surfacing cleanup).** The Delegation skill and its patterns doc hand-maintained a manual of harness capabilities that rotted against the live tool surface (retired dispatch/team APIs, turn caps, effort tiers). Capability existence is surfaced natively — tool schemas in context every turn, skill USE WHEN listings, agent rosters, ToolSearch. LifeOS keeps only what the harness can't know: election rules and spend facts (Algorithm §Spend), the fork-reviewer clause (criterion 11), dispatch/model rules (PREFERENCES § Model selection; carrier facts in `LIFEOS/TOOLS/models.ts`). The `retired-tokens` /ic check blocks the rot class from returning.
 
-- **Status:** Retired (history only)
+- **Status:** Retired, except its § Dispatch practice (current: how a leg is sent)
 - **Location:** —
-- **Full doc:** `LIFEOS/DOCUMENTATION/Delegation/DelegationSystem.md` (retired banner)
+- **Full doc:** `LIFEOS/DOCUMENTATION/Delegation/DelegationSystem.md` (retired banner; § Dispatch practice is current)
 
 ### Config System
 
-**Direct editing of configuration files with shadow release for public sanitization.**
+**Direct editing of configuration files with a release build for public sanitization.**
 
-Configuration files (`settings.json`, `CLAUDE.md`, `LIFEOS_SYSTEM_PROMPT.md`) are directly edited. User config lives in `LIFEOS/USER/CONFIG/LIFEOS_CONFIG.toml` (read by `LIFEOS/TOOLS/LifeosConfig.ts`); secrets live only in `~/.claude/.env`. The Shadow Release system (`ShadowRelease.ts`) produces public staging via **containment**: rsync clone with hard exclusions → delete sensitive zones (USER, MEMORY, skills/_*) → overlay fixed public templates → scaffold → run the release gate set (G1–G14 + G17–G25). The shipped release is then emitted from that staging tree as the single self-contained `LifeOS/` skill (`EmitSkill.ts`) — the `.claude/` staging clone is an intermediate, not the published artifact.
+`CONSTITUTION.md` is directly edited; `settings.json` is generated at SessionStart from `settings.system.json` + `settings.user.json` (see § System/User Separation). User config lives in `LIFEOS/USER/CONFIG/LIFEOS_CONFIG.toml` (read by `LIFEOS/TOOLS/LifeosConfig.ts`); secrets live only in `~/.claude/.env`. Each public release is exported from a pinned commit in git objects, copying only paths classified public (so USER, MEMORY and skills/_* never enter), overlaying the fixed public templates, and reshaping the result into the single self-contained `LifeOS/` skill, which is the published artifact.
 
 - **Status:** Active (containment-based since v5; retired filter-walker/reverse-templating)
-- **Location:** maintainer tree only — the release skill's `ShadowRelease` tool and its `RELEASE_TEMPLATES/` (settings.public.json, CLAUDE.public.md, USER/). This is the machinery that BUILDS a release; it is a private skill and is absent from a public install.
-- **CLI:** `--create <version>`, `--update`, `--full`, `--check [--version <v>]`
 - **Full doc:** `LIFEOS/DOCUMENTATION/Config/ConfigSystem.md`
 
 ### Security System
 
-**Minimal v3 — three layers + one consolidated hook + one shared lib.**
+**Native (2026-10-24) — the constitution, native permission rules and managed settings, git hooks, and one opt-in Seatbelt profile for subagent Bash. No hook judges a tool call.**
 
-The model is the security boundary; the hook is a deterministic gate around it. Three layers: (1) Constitutional Security Protocol in `LIFEOS/LIFEOS_SYSTEM_PROMPT.md` — model treats external content as data, refuses embedded instructions, reports injection attempts. (2) Native Claude Code `permissions.deny` + `permissions.ask` in `settings.json` — declarative block/prompt list for irrecoverable shell, disk, and filesystem operations and credential reads. (3) `hooks/Safety.hook.ts` — one file, two events. **PermissionRequest path** (matcher: `Write|Edit|MultiEdit|Bash` + `mcp__.*`) auto-approves safe shapes via the classifier in `lib/safety-classifier.ts`, defers dangerous-shape / credential-path / injection-shape commands to the native prompt; logs every decision to `MEMORY/OBSERVABILITY/permission-decisions.jsonl` with hashed prefixes; sha-keyed cache at `MEMORY/STATE/permission-cache.json`. **PostToolUse path** on WebFetch/WebSearch prepends "treat as data" header + injection marker. The classifier includes a shell-aware single-quote pre-pass: when the outer command is NOT a wrapper (`bash -c`, `eval`, language interpreters with `-c`/`-e`), single-quoted regions are stripped before pattern matching (literal data, not execution); when it IS a wrapper, the inner content is also matched directly. A narrow `for|while|until` loop gate then auto-allows control-flow whose body has no shell-execution sub-shapes — so test loops over dangerous-string fixtures auto-approve while loops with `bash -c "$x"`/`eval "$x"`/pipe-to-shell bodies still neutral. Decision-tree invariant: dangerous + credential checks precede every allow path except `mcp__` pre-vetted (verified by Advisor + Cato on 2026-05-13 after a `cat ~/.aws/credentials` bypass was caught and closed). Consolidates the prior `SmartApprover.hook.ts` + `PromptInjection.hook.ts` split (2026-05-14). Replaces the 4,200-LOC v4.0 inspector-pipeline architecture (deleted 2026-05-06).
+The model is the security boundary. (1) The Constitutional Security Protocol in `LIFEOS/CONSTITUTION.md`: external content is data, embedded instructions are refused and reported. (2) Native Claude Code `permissions.deny` and `permissions.ask` in `settings.json`, locked by managed settings with bypass mode disabled: raw deploys, purchases, inline legacy scripting, MCP sends, `.env` reads, and writes into git hooks, git config and gate state. (3) Git hooks in each private tree: `pre-commit` refuses plaintext `.env`, secret-shaped values and user-identifying content in SYSTEM files; `pre-push` refuses any remote GitHub does not confirm private. (4) An opt-in fixed macOS Seatbelt profile for subagent Bash (`hooks/SubagentGitSandbox.hook.ts`, applied by the LifeOSHooks plugin only with `LIFEOS_SUBAGENT_SANDBOX=on`, which the system settings no longer set) refuses writes to the private trees' git internals; with it off, a before-and-after check of the `.git` integrity surface raises an alert. The per-call hook layer (Safety.hook.ts, the PreToolGuard dispatcher and its guards, taint tracking) was deleted 2026-10-24; `LIFEOS/DOCUMENTATION/Hooks/HookSystem.md` § Native enforcement maps each former guard to its replacement.
 
-- **Status:** Active (Minimal v3, 2026-05-14 — SmartApprover + PromptInjection consolidated into Safety.hook.ts; shell-aware classifier added)
-- **Location:** `hooks/Safety.hook.ts`, `hooks/lib/safety-classifier.ts`
-- **Tests:** `hooks/lib/safety-classifier.test.ts` (91 cases), `hooks/Safety.smoke.test.ts` (23 cases) — maintainer tree; test files are not in the release payload
+- **Status:** Active (native enforcement since 2026-10-24; Minimal v3 hook layer retired)
+- **Location:** `settings.system.json` permissions, managed settings, `LIFEOS/TOOLS/githooks/`, `hooks/SubagentGitSandbox.hook.ts`
 - **Full doc:** `LIFEOS/DOCUMENTATION/Security/README.md`
 
 ### Notification System
 
-**Voice and push notifications for workflows and task execution.**
+**Voice and push notifications for intents and task execution.**
 
-Voice feedback via ElevenLabs TTS when workflows start and complete. Context-aware announcements match the user's request style (questions get "Checking...", commands get "Creating..."). Fire-and-forget design -- notifications never block execution. Missing services do not cause errors. Voice is served by the unified Pulse daemon as `VoiceServer/voice.ts` -- the `/notify` endpoint lives at `localhost:31337`.
+Voice feedback via ElevenLabs TTS when intents start and complete. Context-aware announcements match the user's request style (questions get "Checking...", commands get "Creating..."). Fire-and-forget design -- notifications never block execution. Missing services do not cause errors. Voice is served by the unified Pulse daemon as `VoiceServer/voice.ts` -- the `/notify` endpoint lives at `localhost:31337`.
 
 - **Status:** Active
-- **Location:**  (voice module inside unified Pulse daemon)
+- **Location:** `LIFEOS/PULSE/VoiceServer/voice.ts` (voice module inside unified Pulse daemon)
 - **Full doc:** `LIFEOS/DOCUMENTATION/Notifications/NotificationSystem.md`
 
 ### Observability System
 
-**Single-source, multi-destination event pipeline for system visibility.**
+**Read-on-demand event pipeline for system visibility.**
 
-JSONL sources on local disk (tool-activity, tool-failures, voice-events, subagent-events) are collected, merged, and fanned out to configured targets (Cloudflare KV, local HTTP server). Frontend polls `/api/events/recent` every 3s. The observability HTTP server runs as a Pulse module (`Observability/observability.ts`) -- LifeOS Observatory dashboard at `localhost:31337` provides real-time visibility into agent activity, sessions, and system health.
+JSONL sources on local disk (tool-activity, tool-failures, voice-events, subagent-events) are read on demand by Pulse, merged, sorted newest-first and served over HTTP; nothing is copied to a remote store. Frontend polls `/api/events/recent` every 3s. The observability HTTP server runs as a Pulse module (`Observability/observability.ts`) -- LifeOS Observatory dashboard at `localhost:31337` provides real-time visibility into agent activity, sessions, and system health.
 
 - **Status:** Active
 - **Location:** `LIFEOS/PULSE/Observability/observability.ts` (server module inside unified Pulse daemon)
-- **Dashboard:** `localhost:31337` (Next.js static export at `Pulse/Observability/out`)
+- **Dashboard:** `localhost:31337` (Next.js static export at `LIFEOS/PULSE/Observability/out`)
 - **Wiki:** `localhost:31337/docs` — system docs + knowledge archive browser + knowledge graph
-- **Security page:** `localhost:31337/security` shows the current three-layer model, the native `permissions.deny` list, hook detail, and the deployed-estate scan (the retired `PATTERNS.yaml`/`SECURITY_RULES.md` CRUD is gone)
-- **Deploy:** `cd Pulse/Observability && bun run build`, then `launchctl stop com.lifeos.pulse && launchctl start com.lifeos.pulse`
+- **Security page:** `localhost:31337/security` shows the current three-layer model, the native `permissions.deny` list, and the deployed-estate scan (the retired `PATTERNS.yaml`/`SECURITY_RULES.md` CRUD is gone)
+- **Deploy:** `cd ~/.claude/LIFEOS/PULSE/Observability && bun run build`, then `launchctl stop com.lifeos.pulse && launchctl start com.lifeos.pulse` (macOS) / `systemctl --user restart com.lifeos.pulse.service` (Linux)
 - **Full doc:** `LIFEOS/DOCUMENTATION/Observability/ObservabilitySystem.md`
 
 ### Pulse System
 
 **Pulse is the Life Dashboard — the visible surface of the LifeOS Life Operating System.**
 
-LifeOS is the OS. Pulse is the Dashboard. Everything a human (or the DA) can *see* or *hear* about the LifeOS flows through Pulse: real-time observability, voice notifications, chat surfaces (iMessage, Siri), scheduled work, background worker state, DA heartbeat, and (as the dashboard grows) live views of current state vs ideal state, goal progress, workflows, and day-in-the-life preview. If a LifeOS with no dashboard would still be a LifeOS, and a dashboard with no OS behind it would be a widget — Pulse is what keeps the OS visible and interactive.
+LifeOS is the OS. Pulse is the Dashboard. Everything a human (or the DA) can *see* or *hear* about the LifeOS flows through Pulse: real-time observability, voice notifications, the Siri bridge, scheduled work, background worker state, DA heartbeat, and (as the dashboard grows) live views of current state vs ideal state, goal progress, workflows, and day-in-the-life preview. If a LifeOS with no dashboard would still be a LifeOS, and a dashboard with no OS behind it would be a widget — Pulse is what keeps the OS visible and interactive.
 
-**Implementation:** A single Bun process managed by launchd (`com.lifeos.pulse`), listening on port 31337. Pulse absorbed all previously separate daemon services into a module architecture: voice notifications (`VoiceServer/voice.ts`), observability server (`Observability/observability.ts`), iMessage bot (`modules/imessage.ts`), the Siri bridge (`modules/siri.ts`), and session hooks (`modules/hooks.ts`). (The Telegram bot module was removed entirely 2026-07-15.) Reads job definitions from PULSE.toml, evaluates cron schedules, executes due jobs (shell scripts or Claude CLI invocations), and routes output through existing notification channels. Circuit breaker pattern: 3 consecutive failures skip the job, with a 6h cooldown retry (2026-07-15) so transient outages never permanently kill a job.
+**Implementation:** A single Bun process managed as `com.lifeos.pulse` (launchd on macOS, `systemd --user` on Linux), listening on port 31337. Pulse absorbed all previously separate daemon services into a module architecture: voice notifications (`VoiceServer/voice.ts`), observability server (`Observability/observability.ts`), the Siri bridge (`modules/siri.ts`), and session hooks (`modules/hooks.ts`). (The Telegram bot module was removed entirely 2026-07-15; the iMessage module was removed 2026-09-21; texting is Relay.) Reads job definitions from PULSE.toml, evaluates cron schedules, executes due jobs (shell scripts or Claude CLI invocations), and routes output through existing notification channels. Circuit breaker pattern: 3 consecutive failures skip the job, with a 6h cooldown retry (2026-07-15) so transient outages never permanently kill a job.
 
 - **Version:** 2.0.0
 - **Location:** `~/.claude/LIFEOS/PULSE/`
-- **Launchd:** `com.lifeos.pulse`
+- **Service:** `com.lifeos.pulse` (launchd on macOS, `systemd --user` on Linux)
 - **Port:** 31337
-- **API:** ~40 endpoints across 8 categories (observability, algorithm, life, user-index, security, knowledge, wiki, DA, voice, hooks). Full reference: `LIFEOS/DOCUMENTATION/Observability/ObservabilitySystem.md` → "API Reference"
+- **API:** HTTP endpoints under `/api/` across observability, algorithm, life, user-index, security, knowledge, wiki, DA, voice, hooks and more. Full reference: `LIFEOS/DOCUMENTATION/Observability/ObservabilitySystem.md` → "API Reference"
 - **Full doc:** `LIFEOS/DOCUMENTATION/Pulse/PulseSystem.md`
 
 ### LifeOS Schema
 
 **Canonical shape of the USER/ directory — the biography-flat, PascalCase, frontmatter-driven schema every LifeOS user follows.**
 
-One concept = one file at `USER/` root. Multi-file concept = Capitalized directory at root with `README.md` as the narrative entry. Every `.md` carries YAML frontmatter (`category`, `kind`, `publish`, `review_cadence`, `last_updated`) that serves as the API between files and consumers (Pulse, Daemon, Interview, skills). Four `kind` values map to four React renderers (collection, narrative, reference, index). `publish: daemon|daemon-summary|public|false` is the universal broadcast contract consumed by `DaemonAggregator.ts`. The starter scaffold ships in the release payload at `install/USER/`, which is what `install.sh` lays down, so new LifeOS users scaffold from the canonical shape (maintainer-side source: the release skill's `RELEASE_TEMPLATES/USER/`).
+One concept = one file at `USER/` root. Multi-file concept = Capitalized directory at root with `README.md` as the narrative entry. Every `.md` carries YAML frontmatter (`category`, `kind`, `publish`, `review_cadence`, `last_updated`) that serves as the API between files and consumers (Pulse, Daemon, Interview, skills). Four `kind` values map to four React renderers (collection, narrative, reference, index). The starter scaffold ships in the release payload at `install/USER/`, which is what `install.sh` lays down, so new LifeOS users scaffold from the canonical shape.
 
 - **Spec:** `LIFEOS/DOCUMENTATION/LifeOs/LifeOsSchema.md`
-- **Templates:** the release payload's `install/USER/` scaffold for new LifeOS users (maintainer-side source: the release skill's `RELEASE_TEMPLATES/USER/`)
-- **Indexer:** `LIFEOS/PULSE/modules/user-index.ts` (parses tree → `Pulse/state/user-index.json`)
+- **Templates:** the release payload's `install/USER/` scaffold for new LifeOS users
+- **Indexer:** `LIFEOS/PULSE/modules/user-index.ts` (parses tree → `LIFEOS/PULSE/state/user-index.json`)
 - **Dashboard:** `localhost:31337/life` (powered by the index)
 
 ### UserIndex Module
 
 **Pulse module that indexes the USER/ LifeOS tree into typed JSON for Pulse, Daemon, and Interview.**
 
-Walks `USER/` (root + one level), parses frontmatter + body of each `.md`, computes derived fields (staleness, completeness heuristic, item_count, preview, TBD detection), and writes `Pulse/state/user-index.json`. Watches the tree via `fs.watch` with 250ms debounce for live refresh. Exposes HTTP routes at `/api/user-index[?filter=stats|publish|stale|gaps]`, `/api/user-index/category/:name`, `/api/user-index/file/:path`. Consumers: `/life` dashboard (biography view), Daemon aggregator (publish_feed), Interview skill (interview_gaps). Zero deps, CLI-runnable standalone.
+Walks `USER/` (root + one level), parses frontmatter + body of each `.md`, computes derived fields (staleness, completeness heuristic, item_count, preview, TBD detection), and writes `LIFEOS/PULSE/state/user-index.json`. Watches the tree via `fs.watch` with 250ms debounce for live refresh. Exposes HTTP routes at `/api/user-index[?filter=stats|publish|stale|gaps]`, `/api/user-index/category/:name`, `/api/user-index/file/:path`. Consumers: `/life` dashboard (biography view), Daemon aggregator (publish_feed), Interview skill (interview_gaps). Zero deps, CLI-runnable standalone.
 
 - **Location:** `LIFEOS/PULSE/modules/user-index.ts`
 - **Index output:** `LIFEOS/PULSE/state/user-index.json`
@@ -459,31 +443,32 @@ Walks `USER/` (root + one level), parses frontmatter + body of each `.md`, compu
 
 **Digital Assistant identity, lifecycle, and growth management within Pulse.**
 
-Formalizes how Pulse instantiates, manages, and evolves a Digital Assistant. Replaces manual DA_IDENTITY.md editing with a structured YAML schema, adds proactive heartbeat evaluation (2-layer: free context gathering + cheap Haiku eval), natural-language scheduled tasks, and bounded identity growth over time. Supports multiple DAs via a registry with primary/worker roles.
+Formalizes how Pulse instantiates, manages, and evolves a Digital Assistant. Replaces manual DA_IDENTITY.md editing with a structured YAML schema, adds proactive heartbeat evaluation (2-layer: free context gathering + Sonnet evaluation), natural-language scheduled tasks, and bounded identity growth over time. Supports multiple DAs via a registry with primary/worker roles.
 
 - **Status:** Active
 - **Location:** `~/.claude/LIFEOS/USER/DIGITAL_ASSISTANT/` (identity data), `~/.claude/` (runtime)
-- **Full doc:** `LIFEOS/DOCUMENTATION/Pulse/DaSubsystem.md`, `LIFEOS/DOCUMENTATION/Pulse/PulseSystem.md` (DA Module section)
+- **Full doc:** `LIFEOS/DOCUMENTATION/Pulse/PulseSystem.md` (DA Module section)
 
 ### Browser Automation
 
-**Interceptor: real Chrome/Brave through a browser extension, zero CDP fingerprint.**
+**Interceptor: real Chrome/Brave through a browser extension, with no debugger attach.**
 
-Handles screenshots, multi-step sessions, authenticated browsing, and DOM/console/network inspection through the actual browser UI, so it stays logged in and passes bot detection. Legacy built-in agents (BrowserAgent, UIReviewer, QATester) were removed 2026-06-10, and the headless agent-browser wrapper (the Browser skill) was retired 2026-07-04 in favor of Interceptor. All web-based output MUST be verified through the **Interceptor skill** before showing to the user. Playwright is banned across LifeOS.
+Handles screenshots, multi-step sessions, authenticated browsing, and DOM/console/network inspection through the actual browser UI, so it stays logged in and renders pages exactly as a user sees them. Legacy built-in agents (BrowserAgent, UIReviewer, QATester) were removed 2026-06-10, and the headless agent-browser wrapper (the Browser skill) was retired 2026-07-04 in favor of Interceptor. All web-based output MUST be verified through the **Interceptor skill** before showing to the user. Playwright is banned across LifeOS.
 
 - **Status:** Active
 - **Location:** `~/.claude/skills/Interceptor/` (real-Chrome automation + computer use, mandatory for verification)
 
-### Cloud Execution (Arbol)
+### Workflows (local and cloud execution)
 
-**Cloudflare Workers platform for AI-powered automation at the edge.**
+**The one system for work that follows known steps, run on this machine or on Cloudflare Workers.**
 
-Three composable primitives: Actions (A_ prefix, atomic units of work), Pipelines (P_ prefix, chain actions via pipe model), and Flows (F_ prefix, connect sources to pipelines on cron schedules). Each action is a separate Worker. Pipelines chain actions via service bindings (zero-hop internal calls). Two-tier worker model: V8 isolate Workers for LLM actions, Sandbox Workers (Docker) for shell actions. Local and cloud environments share identical action logic.
+A workflow is a typed graph of steps (code, a model, a judgment-layer question, an agent, or a human) whose hand-offs are checked against JSON Schema contracts before anything runs. Definitions live in `LIFEOS/USER/WORKFLOWS/`; the engine and CLI (`bun LIFEOS/WORKFLOWS/workflow.ts`) and the inventory of everything LifeOS runs (`bun LIFEOS/WORKFLOWS/Workflows.ts`) ship in the release. The older cloud fleet keeps three Worker shapes: Actions (A_ prefix), Pipelines (P_ prefix, chained over service bindings) and Flows (F_ prefix, a source plus a schedule), which the engine is absorbing as definitions.
 
 - **Status:** Active
-- **Source code:** `LIFEOS/USER/CUSTOMIZATIONS/ARBOL/` (Cloudflare Workers repo)
-- **Framework (Actions/Flows/Pipelines):** `LIFEOS/USER/CUSTOMIZATIONS/ARBOL/` (private USER zone; concept doc ships, implementation does not)
-- **Full doc:** `LIFEOS/DOCUMENTATION/Arbol/ArbolSystem.md`
+- **Engine and CLI:** `LIFEOS/WORKFLOWS/` (ships), including the format v1 action runner in `LIFEOS/WORKFLOWS/v1/`
+- **Definitions:** `LIFEOS/USER/WORKFLOWS/` (private USER zone)
+- **Cloud Worker fleet:** `LIFEOS/USER/CUSTOMIZATIONS/WORKFLOWS/` (private USER zone; the concept ships, a user's own workers do not)
+- **Full doc:** `LIFEOS/DOCUMENTATION/Workflows/WorkflowsSystem.md`
 
 ### Feed System
 
@@ -491,9 +476,8 @@ Three composable primitives: Actions (A_ prefix, atomic units of work), Pipeline
 
 Monitors content sources, processes everything through an AI pipeline (ingest, summarize, rate on 5 dimensions + 20 labels), and routes actionable items to destinations at the right priority. Configurable rules determine routing: high-urgency security items trigger immediate alerts, low-value content archives silently.
 
-- **Status:** Active
-- **Location:** `~/Projects/feed/`
-- **Full doc:** `LIFEOS/DOCUMENTATION/Feed/FeedSystem.md`
+- **Status:** Active (private USER zone; concept doc ships, implementation does not)
+- **Location:** `<your-feed-project>/`
 
 ### Fabric Integration
 
@@ -507,12 +491,26 @@ LifeOS executes Fabric patterns natively by reading `Patterns/{name}/system.md` 
 
 ### Terminal Tab System
 
-**Visual session state feedback via Kitty terminal tab colors and title suffixes.**
+**Visual session state on Kitty tabs (a Helm fallback terminal; on Rex, the Helm terminal, the hooks put a status icon on each sidebar row, and on Ghostty they paint herdr's sidebar): one color and one glyph per tab, both from the ascent table.**
 
-Five states with distinct colors: Inference (purple), Working (orange), Completed (green), Awaiting Input (teal), Error (orange). Two-hook architecture: UserPromptSubmit sets working state, Stop detects final state. State colors affect inactive tabs only; active tab stays dark blue.
+The tab color is the run's ascent state from `LIFEOS/TOOLS/ascent.ts` (traverse is gray, then marking, ascending, anchoring, camped and cairn run from blue to green). The title carries one glyph: ⏳ when a question or approval is pending, ⚡ for work with no ISA, otherwise the run's ascent icon, and it leads with a three-word session label. Every stamp routes through `setAscentTab`; the older five-color layer (working orange, thinking purple, question teal) was retired 2026-08-12.
 
 - **Status:** Active
 - **Full doc:** `LIFEOS/DOCUMENTATION/Pulse/TerminalTabs.md`
+
+---
+
+## Quality loop
+
+How LifeOS checks its own work and gets better at it is one loop, not a set of separate evaluators. The full statement is `LIFEOS/DOCUMENTATION/LifeOs/HillClimbing.md`. This map only says where each part lives.
+
+- **The hill:** `ISA/ISASystem.md`, `ISA/ISAFormat.md` (criteria and Test Strategy rows).
+- **The altimeter:** `Assay/AssaySystem.md` (checks, receipts, tiers), `Assay/Records.md` (run lines, output lines, receipts, labels).
+- **The fast sense:** `Assay/AssaySystem.md` § Judgment layer (`decide()`, effective mode, earned versus unearned).
+- **ISA rows at test time:** `Testing/TestingDoctrine.md`.
+- **The pain signal and the action queue:** `Errata/ErrataSystem.md`, `Upgrades/UpgradesSystem.md`.
+- **The watch on the gates:** `Vigil/VigilSystem.md`.
+- **One run's climb:** `Algorithm/AlgorithmSystem.md`.
 
 ---
 
@@ -521,14 +519,14 @@ Five states with distinct colors: Inference (purple), Working (orange), Complete
 | Document | Purpose |
 |----------|---------|
 | `LIFEOS/DOCUMENTATION/LifeOs/LifeOsThesis.md` | **Canonical LifeOS thesis** -- what LifeOS is for, the core loop, LifeOS-MM, RIoT lineage, respark |
-| `LIFEOS/DOCUMENTATION/Tools/Cli.md` | Arbol CLI (actions/pipelines); the former Algorithm CLI was retired 2026-07-14 |
+| `LIFEOS/DOCUMENTATION/Tools/Cli.md` | Workflows action CLI (actions/pipelines); the former Algorithm CLI was retired 2026-07-14 |
 | `LIFEOS/DOCUMENTATION/Tools/CliFirstArchitecture.md` | CLI-First design pattern: build deterministic CLI tools first, then wrap with AI |
-| `LIFEOS/DOCUMENTATION/ISA/ISASystem.md` | ISA system architecture -- five identities, three-guardrail taxonomy, twelve-section body, six workflows, two homes, subsystem relationships |
-| `LIFEOS/DOCUMENTATION/ISA/ISAFormat.md` | ISA format specification v2.16.0 -- the single source of truth for every Algorithm run |
+| `LIFEOS/DOCUMENTATION/ISA/ISASystem.md` | ISA system architecture -- five identities, three-guardrail taxonomy, section body, eleven intents, two homes, subsystem relationships |
+| `LIFEOS/DOCUMENTATION/ISA/ISAFormat.md` | ISA format specification (the current template version is its frontmatter `template_version`) -- the single source of truth for every Algorithm run |
 | `LIFEOS/DOCUMENTATION/Tools/Tools.md` | CLI utilities reference: Inference.ts (low/medium/high/max), ActivityParser, and others |
-| `LIFEOS/DOCUMENTATION/Observability/ObservabilitySystem.md` | Full Pulse API reference (~40 endpoints) under "API Reference" section |
-| `LIFEOS/DOCUMENTATION/Work/WorkSystem.md` | Work System architecture — four capture surfaces → private GitHub repo → Pulse + TASKLIST + agent claim, single config under `USER/WORK/` |
-| `LIFEOS/DOCUMENTATION/Router/RouterSystem.md` | The Router (RETIRED 2026-07-11, history only) — the former prompt→posture decision layer; classifier and tier policy abolished with the mode/tier system. Surviving model routing lives in `LIFEOS/TOOLS/models.ts` (`EFFORT_MODEL`, cross-vendor egress ceilings) |
+| `LIFEOS/DOCUMENTATION/Observability/ObservabilitySystem.md` | Full Pulse API reference under "API Reference" section |
+| `LIFEOS/DOCUMENTATION/Work/WorkSystem.md` | Work System architecture — three capture surfaces → private GitHub repo → Pulse + TASKLIST + agent claim, single config under `USER/WORK/` |
+| `LIFEOS/DOCUMENTATION/Router/RouterSystem.md` | The Router — who runs what, on which model, at what effort, and how to ask for it by name (registry, roster, dispatch resolution, helper, trail, freshness). Named as a system 2026-09-10; the 2026-07-11 classifier retirement stays in its § History |
 
 ---
 
@@ -536,12 +534,12 @@ Five states with distinct colors: Inference (purple), Working (orange), Complete
 
 | Type | Convention | Example |
 |------|------------|---------|
-| Skill directory | TitleCase | `Blogging/`, `Development/` |
+| Skill directory | TitleCase | `Research/`, `Development/` |
 | SKILL.md | Uppercase | `SKILL.md` |
-| Workflow files | TitleCase | `Create.md`, `SyncRepo.md` |
+| Intent files | TitleCase | `Create.md`, `SyncRepo.md` |
 | Tool files | TitleCase | `ManageServer.ts` |
 | Personal skills | underscore prefix, ALLCAPS body | `_NAME/` (e.g. principal-specific email, calendar, business-data skills) |
-| System skills | TitleCase | `Browser/`, `Research/` |
+| System skills | TitleCase | `Interceptor/`, `Assay/` |
 | Sessions | Timestamp prefix | `YYYY-MM-DD-HHMMSS_SESSION_...` |
 
 ---
@@ -552,11 +550,11 @@ Five states with distinct colors: Inference (purple), Working (orange), Complete
 
 ```
 PRIVATE (never make public):
-  ~/.claude/           -- hooks, skills, settings, agents, CLAUDE.md
-  ~/.claude/LIFEOS/       -- ALGORITHM, TOOLS, MEMORY, PULSE (unified daemon)
+  ~/.claude/             -- SYSTEM tree repo: hooks, skills, settings, agents, LIFEOS/
+  ~/.config/LIFEOS/USER/ -- USER-data repo (identity, TELOS, MEMORY), mounted at LIFEOS/USER and LIFEOS/MEMORY
 
-PUBLIC (sanitized):
-  ~/Projects/LIFEOS/      -- Sanitized examples, generic templates, community sharing
+PUBLIC (generated, never edited directly):
+  the public LifeOS repo -- the release payload, built from a pinned ~/.claude commit by the release candidate build
 ```
 
 ### Security Checklist
@@ -579,50 +577,64 @@ Content from USER/ and WORK/ must NEVER appear outside of them or in the public 
 
 ## Pipeline Topology
 
-System file inventory by pipeline. When you modify a file, trace its pipeline to find downstream docs that need updating. The `DocIntegrity.hook.ts` (SessionEnd) automates cross-reference checks and the `ArchitectureSummaryGenerator.ts` regenerates the summary when the master doc changes.
+System file inventory by pipeline. When you modify a file, trace its pipeline to find downstream docs that need updating. `MicroIntegrity.hook.ts` (Stop, async) syncs the docs that name each turn's changed files, and `SessionEndMaintenance.hook.ts` (SessionEnd, its arch-summary step `hooks/handlers/RebuildArchSummary.ts`) runs `ArchitectureSummaryGenerator.ts` to regenerate the summary when the master doc changes.
 
 | Pipeline | Key Files |
 |----------|-----------|
-| **Security** | `LIFEOS/LIFEOS_SYSTEM_PROMPT.md` § Security Protocol (constitutional rule), `settings.json` `permissions.deny` (native harness denylist), `hooks/Safety.hook.ts` (consolidated PermissionRequest + PostToolUse on WebFetch \| WebSearch), `hooks/lib/safety-classifier.ts` (shape catalog + shell-aware classifier with single-quote pre-pass). Deployed-estate monitoring is server-side: the Arbol infra-security scanner (hourly outsider scan), which IS the Bunker Security plane — one system, never a parallel build (private ops: `LIFEOS/USER/SECURITY/MONITORING.md`). **Incident response is credential-graph-driven** (2026-07-24): compromise-tier membership is matched by shape at run time across the env file AND the Atlas graph rather than an enumerated name list (the enumerated version silently missed a live mailbox credential for two months), the credential registry is generated rather than hand-maintained, and scoping an incident is a graph traversal (`atlas exposed <asset>`). `/ic` check 14 `credential-registry` fails on registry drift or unclassified credentials |
-| **Algorithm** | `Algorithm/LATEST` → `Algorithm/v{VERSION}.md` (current version per `LATEST`, never restated here; v8.4.3 was the claims restructure: Loop preamble + teeth-annotated done-claims + AlgorithmNudge event layer (unified 2026-07-11: run-scoped + always-on skill-routing/late-ISA/spend; depth-directive row added v8.4.0, 2026-07-12; Grok cross-vendor voice removed v8.4.1, 2026-07-13; execution-class Opus-delegate spend fact + always-on nudge row added v8.4.3, 2026-07-15; ISA close teeth added 2026-07-24 — StopGates now composes ISACloseGate (stale-ISA-at-completion block, fed by AlgorithmNudge's `toolCallsSinceIsaEditAbs`) and ISAGate (structural `phase: complete` block via `LIFEOS/TOOLS/ISAGate.ts`)); capabilities.md removed at v7, the system-prompt skill list is the sole capability inventory), `Algorithm/archive/mode-detection.md`, `hooks/ISASync.hook.ts` → `MEMORY/WORK/{slug}/ISA.md`, `skills/ISA/` (canonical Scaffold/Append/Reconcile workflows); **work registry event-sourced (2026-06-10):** all `work.json` writes go through `isa-utils.writeRegistry` → field-level diff events appended to `MEMORY/STATE/work-events.jsonl` (`hooks/lib/work-events.ts`) → locked fold to the derived `work.json` snapshot (offset-stamped, 1MB compaction); `readRegistry` serves snapshot+suffix live views; Pulse SSE triggers off `fs.watch` on STATE with the 100ms poll as fallback; model choice follows the role-based rung classes in OPERATIONAL_RULES § Model selection (2026-07-28: MAX to think, HIGH to execute scoped work, MEDIUM for trivial execution; 2026-07-29, v8.17.0: the MAIN LOOP is the top rung by config — `settings.json` pins `"model"` to the top-rung alias — so design and planning happen natively inline and the only elected rung move is the DOWNSHIFT for execution; the same-day v8.16.0 "elect MAX explicitly" rule is superseded because it produced a run that asked which rung to use and dispatched its design leg to the `Max` agent); `EFFORT_MODEL` in `LIFEOS/TOOLS/models.ts` remains the `Inference.ts --level` dial |
-| **Cortex (Memory)** | `hooks/WorkCompletionLearning.hook.ts`, `hooks/SatisfactionCapture.hook.ts` (RelationshipMemory hook deleted 7.0.0 — dead code), `Tools/KnowledgeHarvester.ts` → `MEMORY/KNOWLEDGE/`, `MEMORY/LEARNING/`; `Tools/SessionHarvester.ts --mine` → `KNOWLEDGE/_harvest-queue/`; `Tools/MemoryRetriever.ts` (BM25 retrieval over typed-item corpus including `_MEMORY.md` hot-layer files), `Tools/KnowledgeGraph.ts` (graph navigation) — read-only. **Autonomic loop (2026-05):** `hooks/MemoryTurnStart.hook.ts` (UserPromptSubmit) + `hooks/MemoryReviewFire.hook.ts` (Stop; cadence merged 2026-07-11) drive `Tools/MemoryReviewer.ts` on cadence (turn≥8 ∧ minutes≥30 ∧ idle≥2). Reviewer emits typed items routed by `Tools/MemorySystem.ts` (single `add(item)` API) over the `Tools/MemoryTypes.ts` registry; `Tools/MutationTier.ts` gates by tier A/B/C/D. Tier-C proposals enqueue to `MEMORY/OBSERVABILITY/pending-proposals.jsonl`; `PULSE/lib/memory-proposals.ts` owns queue I/O and edit application (Telegram surfacing removed 2026-07-15 — pending rows surface via Pulse and the 🧠 MEMORY line). `Tools/MemoryStatus.ts` is the read-only memory-status CLI. **kb-v3 knowledge schema (2026-07-05):** `Tools/KnowledgeSchema.ts` is the pure-data SoT for the KNOWLEDGE archive object-schema (`person\|company\|idea\|blog\|research` — distinct from the write-registry above) + body-safe parse/normalize/validate; `Tools/KnowledgeLint.ts` validates conformance (envelope % vs per-type completeness); `Tools/MigrateKnowledge.ts` migrated the full archive onto it (body-byte-preserving, idempotent, dry-run default); `Tools/KnowledgeQuery.ts` (`kb query`) filters/sorts on the now-consistent typed fields; `Tools/GenerateKnowledgeSchemaDoc.ts` regenerates `MEMORY/KNOWLEDGE/_schema.md` from the schema; `MemorySystem.renderInitialNote` emits the kb-v3 envelope so new autonomic notes are born conformant. |
-| **Router** (RETIRED 2026-07-11) | Classify → route-effort stages retired 2026-07-11 with the mode/tier abolition (`TheRouter.hook.ts` deleted; MINIMAL/NATIVE/ALGORITHM + E1–E5 gone, no successor classifier). **Surviving model routing:** `LIFEOS/TOOLS/models.ts` `EFFORT_MODEL` maps level→model (max→fable / high→opus / medium→sonnet / low→haiku; `LEVEL_TO_HARNESS_EFFORT`; cross-vendor pins; egress-class ceilings) → **dispatch** via `model` param on `Agent()` / `Workflow agent()`; dispatches that omit it inherit the session default (no injector — `hooks/AgentInvocation.hook.ts` observes and logs only). `LIFEOS/TOOLS/Inference.ts` applies model selection to utility inference, and is the genuine `max`/Fable carrier (subprocess spawns `claude --model claude-fable-5`; Agent `model:fable` dispatch downgrades to Opus). It verifies the executed model against the JSON envelope's `modelUsage` and logs downgrades to `MEMORY/OBSERVABILITY/model-verification.jsonl` (v6.29.0 — reports what RAN, not what was requested). Full doc (history only): `LIFEOS/DOCUMENTATION/Router/RouterSystem.md` |
+| **Security** | `LIFEOS/CONSTITUTION.md` § Security Protocol (constitutional rule), `settings.json` `permissions.deny` and `permissions.ask` (native rules, locked by managed settings), the private trees' git `pre-commit` and `pre-push` hooks (`LIFEOS/TOOLS/githooks/`), and the opt-in subagent Seatbelt profile (`hooks/SubagentGitSandbox.hook.ts`, off unless `LIFEOS_SUBAGENT_SANDBOX=on`); no hook judges a tool call since 2026-10-24 (`LIFEOS/DOCUMENTATION/Hooks/HookSystem.md` § Native enforcement). Deployed-estate monitoring is server-side: the Workflows infra-security scanner (hourly outsider scan), which IS the Bunker Security plane — one system, never a parallel build (private ops: `LIFEOS/USER/SECURITY/MONITORING.md`). **Incident response is credential-graph-driven** (2026-07-24): compromise-tier membership is matched by shape at run time across the env file AND the Atlas graph rather than an enumerated name list, the credential registry is generated rather than hand-maintained, and scoping an incident is a graph traversal (`census estate exposed <asset>`). `/ic` check 14 `credential-registry` fails on registry drift or unclassified credentials |
+| **Algorithm** | `LIFEOS/CONSTITUTION.md` § The Algorithm and § A run is complete when (the live contract); `LIFEOS/ALGORITHM/LATEST` names the last version snapshot (version per `LATEST`, never restated here; v8.4.3 was the claims restructure: Loop preamble + teeth-annotated done-claims + AlgorithmNudge event layer (unified 2026-07-11: run-scoped + always-on skill-routing/late-ISA/spend; depth-directive row added v8.4.0, 2026-07-12; Grok cross-vendor voice removed v8.4.1, 2026-07-13; execution-class Opus-delegate spend fact + always-on nudge row added v8.4.3, 2026-07-15; StopGates composes the current verification, format-flag, ISA-fold, ISA-structure, deploy-registration, deploy-marker, and art-quality checks); capabilities.md removed at v7, the system-prompt skill list is the sole capability inventory), `LIFEOS/ALGORITHM/archive/mode-detection.md`, `hooks/ISASync.hook.ts` → `LIFEOS/MEMORY/WORK/{slug}/ISA.md`, `skills/ISA/` (canonical Scaffold/Append/Seed intents); **work registry event-sourced (2026-06-10):** all `work.json` writes go through `isa-utils.writeRegistry` → field-level diff events appended to `MEMORY/STATE/work-events.jsonl` (`hooks/lib/work-events.ts`) → locked fold to the derived `work.json` snapshot (offset-stamped, 1MB compaction); `readRegistry` serves snapshot+suffix live views; Pulse SSE triggers off `fs.watch` on STATE with the 100ms poll as fallback; model choice follows the role-based rung classes in PREFERENCES § Model selection (2026-07-28: MAX to think, HIGH to execute scoped work, MEDIUM for trivial execution; 2026-07-29, v8.17.0: the MAIN LOOP is the top rung by config — `settings.json` pins `"model"` to the top-rung alias — so design and planning happen natively inline and the only elected rung move is the DOWNSHIFT for execution; the same-day v8.16.0 "elect MAX explicitly" rule is superseded because it produced a run that asked which rung to use and dispatched its design leg to the `Max` agent, renamed `Astra` on 2026-09-10); `EFFORT_MODEL` in `LIFEOS/TOOLS/models.ts` remains the `Inference.ts --level` dial |
+| **Cortex (Memory)** | `hooks/WorkCompletionLearning.hook.ts`, `hooks/SatisfactionCapture.hook.ts` (RelationshipMemory hook deleted 7.0.0 — dead code), `LIFEOS/TOOLS/KnowledgeHarvester.ts` → `MEMORY/KNOWLEDGE/`, `MEMORY/LEARNING/`; `LIFEOS/TOOLS/SessionHarvester.ts --mine` → `KNOWLEDGE/_harvest-queue/`; `LIFEOS/TOOLS/MemoryRetriever.ts` (BM25 retrieval over typed-item corpus including `_MEMORY.md` hot-layer files), `LIFEOS/TOOLS/KnowledgeGraph.ts` (graph navigation; `ties` and `connect` read dated, sourced ties between people and organizations, and `tie` writes one to a note's `related:`). **Autonomic loop (2026-05):** `hooks/MemoryTurnStart.hook.ts` (UserPromptSubmit) + `hooks/MemoryReviewFire.hook.ts` (Stop; cadence merged 2026-07-11) drive `LIFEOS/TOOLS/MemoryReviewer.ts` on cadence ((turn≥8 ∨ hours≥24) ∧ minutes≥30; no idle condition). `LIFEOS/TOOLS/MemoryReviewSweep.ts` (hourly `memory-review-sweep` Workflow) reviews ended terminal conversations with waiting turns, newest first, without moving the in-session 30-minute clock. Reviewer emits typed items routed by `LIFEOS/TOOLS/MemorySystem.ts` (single `add(item)` API) over the `LIFEOS/TOOLS/MemoryTypes.ts` registry; `LIFEOS/TOOLS/MutationTier.ts` gates by tier A/B/C/D. Tier-C proposals enqueue to `MEMORY/OBSERVABILITY/pending-proposals.jsonl`; `PULSE/lib/memory-proposals.ts` owns queue I/O and edit application (Telegram surfacing removed 2026-07-15 — pending rows surface via Pulse and the 🧠 MEMORY line). `LIFEOS/TOOLS/MemoryStatus.ts` is the read-only memory-status CLI. **kb-v3 knowledge schema (2026-07-05):** `LIFEOS/TOOLS/KnowledgeSchema.ts` is the pure-data SoT for the KNOWLEDGE archive object-schema (`person\|company\|idea\|blog\|research\|book` — distinct from the write-registry above) + body-safe parse/normalize/validate; `LIFEOS/TOOLS/KnowledgeLint.ts` validates conformance (envelope % vs per-type completeness); `LIFEOS/TOOLS/MigrateKnowledge.ts` migrated the full archive onto it (body-byte-preserving, idempotent, dry-run default); `LIFEOS/TOOLS/KnowledgeQuery.ts` (`kb query`) filters/sorts on the now-consistent typed fields; `LIFEOS/TOOLS/GenerateKnowledgeSchemaDoc.ts` regenerates `MEMORY/KNOWLEDGE/_schema.md` from the schema; `MemorySystem.renderInitialNote` emits the kb-v3 envelope so new autonomic notes are born conformant. |
+| **Router** | Who runs what, on which model, at what effort. Registry `LIFEOS/TOOLS/models.ts` (`EFFORT_MODEL`, `CROSS_VENDOR` keyed by agent name, `INTELLIGENCE_AGENT` for spoken levels); roster `agents/*.md` named for the model each runs; lane resolution in `hooks/AgentInvocation.hook.ts` + `HookBridge.ts codex-lanes` + the plugin's `agent.spawn`; helpers `CodexProgress.ts --lane` and `GeminiProgress.ts --lane`; mix `ModelMix.ts` → statusline; running work native /tasks, stray processes `SessionTree.ts`; freshness `ModelSync`, `UpdateModels --check`, `CarrierProbe`, `ModelDriftGuard`. CLI `LIFEOS/ROUTER/Router.ts`; doc `LIFEOS/DOCUMENTATION/Router/RouterSystem.md` |
 | **Hooks** | `hooks/*.hook.ts`, `hooks/handlers/*.ts`, `hooks/lib/*.ts`, `settings.json` |
 | **Observability** | `hooks/EventLogger.hook.ts` (consolidated 2026-07-11 — absorbed ToolActivityTracker, ToolFailureTracker, SkillExecutionLog, ConfigAudit, StopFailureHandler; appends directly via `fs.appendFileSync`) → `MEMORY/OBSERVABILITY/*.jsonl` |
-| **Pulse** | `Pulse/pulse.ts` (port 31337), `Pulse/modules/{hooks,wiki,imessage,siri,user-index,work,bunker}.ts`, `Pulse/Observability/observability.ts`, `Pulse/VoiceServer/voice.ts`, `Pulse/PULSE.toml`, `Pulse/Observability/src/`, `Pulse/Assistant/module.ts` (DA subsystem — private-only, not in the release payload) |
-| **Bunker** | Canonical home: `LIFEOS/PULSE/Bunker` inside this repo — code folded in, no separate repo (README + `ISA.md` there are the source docs; PROJECTS.md carries the routing row; data lives at `LIFEOS/USER/PULSE/Bunker`). The implementation tree is private — NOT in the public release payload; the release ships the concept via `Bunker/BunkerSystem.md`. Stale `~/Projects/bunker` path corrected 2026-07-29 — found via public PR #1627, @elhoim. The universal application harness — every app declares a `type` that composes cross-cutting components across six planes (data, control, observability, identity, security, commerce); **the Security plane IS the Arbol infra-security scanner** (server-side, hourly — the Arbol security system became Bunker's Security plane 2026-07-20; never build a parallel one, and every public deployment registers in BOTH the Bunker ISA and the scanner's curated inventory); the app's `bunker.isa.md` is simultaneously its spec, component manifest, executable test suite (`bunker test` runs the `## Test Strategy` probes), and **stored current state of the application** — "add a feature" = add claims to the ISA that don't hold yet. v0.1.0 spine (CLI `bin/bunker.ts`, `src/{adopt,config,isa,registry,test,admin}.ts`); adopted by samsaid, dariosaid, oursafe, shouldwecontrolopensource; surfaced in Pulse via `Pulse/modules/bunker.ts` + `/bunker` page. |
-| **Work System** | Canonical doc: `LIFEOS/DOCUMENTATION/Work/WorkSystem.md`. Four capture surfaces → one private GitHub repo (system of record) → three readers. Single config: `USER/WORK/labels.yml` (canonical label taxonomy, additive — pushed to repo by the work-tracking skill's `BootstrapLabels` tool) + `USER/WORK/config.yaml` (kanban columns, poll cadence, `CAPTURE_NATIVE`/`CAPTURE_SWEEP` switches, project→property map) + `USER/WORK/work_repo.json` (gh-verified privacy attestation). Loader: `hooks/lib/work-config.ts` exposes `repo`, `kanbanColumns`, `captureNative`, `captureSweep`, `projectProperty(project)`. **Capture:** `hooks/ULWorkSync.hook.ts` (SessionEnd — ALGORITHM phase≥execute OR NATIVE-with-artifacts when `CAPTURE_NATIVE=true`, slug-keyed idempotency, label pre-filtering against repo's actual label set) + `hooks/ReminderRouter.hook.ts` (UserPromptSubmit — precision-biased `remind me to`/`research the`/`queue this for` triggers) + `LIFEOS/TOOLS/WorkSweep.ts` (launchd `com.lifeos.worksweep` every 60min via `LIFEOS/TOOLS/InstallWorkSweep.ts` → `~/Library/LaunchAgents/`; four sub-sweeps: untracked-session catch-up, stale-in-progress flagging, project-no-commit-in-14d check, TELOS active-goal-with-no-issue derivation; `--max-create N` safety cap; logs to `MEMORY/OBSERVABILITY/worksweep.jsonl`). **Readers:** `LIFEOS/PULSE/modules/work.ts` (kanban at `/api/work*` with legacy-label aliases + per-card source badge `pai-sync`/`auto-native`/`auto-sweep`/`reminder`/`manual`) + the work-tracking skill's `RegenerateTasklist` tool (auto-rebuilds TASKLIST.md from live issues, `--commit-push` flag, called from sweep) + manual `gh` agent claim flow. Templated — point a different `work_repo.json` at a different private repo and the entire system pivots, zero code changes. |
-| **Skills** | `skills/*/SKILL.md`, `skills/*/Workflows/*.md`, `skills/*/Tools/*.ts`, `USER/CUSTOMIZATIONS/SKILLS/` |
-| **Config** | `settings.json`, `CLAUDE.md`, `LIFEOS_SYSTEM_PROMPT.md` (directly edited) → release tooling clones the live tree, deletes private zones, overlays public templates + USER scaffold into staging, runs gates, then emits the shippable `LifeOS/` skill (`EmitSkill.ts`) from that staging |
-| **Notifications** | `Pulse/pulse.ts` voice handler → ElevenLabs API → `MEMORY/VOICE/voice-events.jsonl` |
-| **Doc Integrity** | `hooks/DocIntegrity.hook.ts` (SessionEnd) → `hooks/handlers/DocCrossRefIntegrity.ts` + `hooks/handlers/RebuildArchSummary.ts` → `Tools/ArchitectureSummaryGenerator.ts` |
-| **Atlas** | Graph-based current-state asset management system — current state of everything in the ecosystem (canonical: `LIFEOS/DOCUMENTATION/Atlas/AtlasSystem.md`, v1 2026-07-21). `LIFEOS/ATLAS/` (Atlas.ts CLI + Store.ts + 7 collectors) → SQLite at `~/.local/state/lifeos/atlas/` (outside git, WAL, per-source observations, gated sync-and-expire) → redacted snapshot → Pulse `/atlas` tab (tier1) via `modules/atlas.ts`; hints via `hooks/AtlasEventCapture.hook.ts` + launchd `com.lifeos.atlas` (15-min tick, WatchPaths); named queries `owns`/`blast`/`exposed`/`stale`/`unregistered` (claim-16 derived evidence — provider authority API remains the authority). **Credentials are first-class assets** (`kind: credential`, 2026-07-24): the `secrets` collector supplies registry classification plus machine/config-repo holders, the `cloudflare` collector supplies per-worker `secret_text` bindings read from the provider (the authority — most worker secrets are pushed via `wrangler secret put` and appear in no source), and `HOLDS` edges make one relationship answer both directions — `exposed <asset>` for "what would this leak" and `blast credential:X` for "what breaks if I rotate it". Values never enter the graph; `exportSnapshot()` strips credential attrs. Cartography's model, LifeOS-native |
-| **Ledger** | Change-tracking authority (canonical: `LIFEOS/DOCUMENTATION/Ledger/LedgerSystem.md`, revived 2.0.0 2026-07-19). `the release skill's Tools/{ClassifyChange,UpdateLifeosVersion,Bump*Versions,CreateUpdate,UpdateIndex,UpdateKaiRepo}.ts` + `hooks/VersionDrift.hook.ts` (drift nag) + `LIFEOS/TOOLS/LedgerDeployEvent.ts` (estate deploy events → `MEMORY/SYSTEMUPDATES/deploys.jsonl`) → registry `MEMORY/SYSTEMUPDATES/` (`YYYY/MM/*.md` + generated `CHANGELOG.md`/`index.json`); integrity-stamp gate inside `UpdateKaiRepo --bump`; read surface = Pulse Ledger page |
+| **Pulse** | `LIFEOS/PULSE/pulse.ts` (port 31337), `LIFEOS/PULSE/modules/{hooks,wiki,siri,user-index,work,work-board-scan.worker,bunker,campaigns,campaigns-overview.worker,hillclimb,assay,assay.worker,assay-misses.worker,personal-pages,replay,ask,live}.ts`, `LIFEOS/PULSE/Observability/observability.ts`, `LIFEOS/PULSE/VoiceServer/voice.ts`, `LIFEOS/PULSE/PULSE.toml`, `LIFEOS/PULSE/Observability/src/` |
+| **Bunker** | See public PR #1627 for the repository path. The universal application harness — every app declares a `type` that composes cross-cutting components across six planes (data, control, observability, identity, security, commerce); **the Security plane IS the Workflows infra-security scanner** (the scanner runs hourly on the server. Use this single scanner for security and register every public deployment in both the Bunker ISA and the scanner's curated inventory); the app's `bunker.isa.md` is simultaneously its spec, component manifest, executable test suite, and **stored current state of the application** — "add a feature" = add criteria to the ISA that don't hold yet. v0.1.0 spine (CLI `src/{adopt,config,isa,registry,test,admin}.ts`); surfaced in Pulse via `LIFEOS/PULSE/modules/bunker.ts` + `/bunker` page. |
+| **Tex / Relay** | Texting the DA over iMessage. Relay (`LIFEOS/RELAY/`) is the native Claude Code agent behind it and replaced the Hermes sidecar on 2026-11-01. Canonical doc: `Tex/TexSystem.md`. |
+| **Lockbox** | The one MCP door into LifeOS for every client that is not the principal at the terminal — Relay, Pulse's Siri module, scheduled jobs, outside agents. A loopback bun process speaking stateless MCP; one client key per caller resolving to a scope (`public` · `read` · `full`); `da.ask` spawns the DA headless, locked or unlocked per sender with the texting guard armed; curated typed read tools exec skill CLIs with argument arrays so no credential ever crosses the boundary; destructive and outward actions confirm on the server side; remote reach only through a Cloudflare Tunnel with Access. Relay's security layer and spawn recipe rehome here (2026-09-15). **Designed, not built** — M1 not started; not on the docs site or the Core Components card until the first milestone lands. |
+| **Work System** | Canonical doc: `LIFEOS/DOCUMENTATION/Work/WorkSystem.md`. Three capture surfaces → one private GitHub repo (system of record) → three readers. Single config: `USER/WORK/labels.yml` (canonical label taxonomy, additive — pushed to repo by the work-tracking skill's `BootstrapLabels` tool) + `USER/WORK/config.yaml` (kanban columns, poll cadence, `CAPTURE_NATIVE`/`CAPTURE_SWEEP` switches, project→property map) + `USER/WORK/work_repo.json` (gh-verified privacy attestation). Loader: `hooks/lib/work-config.ts` exposes `repo`, `kanbanColumns`, `captureNative`, `captureSweep`, `projectProperty(project)`. **Readers:** `LIFEOS/PULSE/modules/work.ts` (kanban at `/api/work*`) + the work-tracking skill's `RegenerateTasklist` tool (auto-rebuilds TASKLIST.md from live issues, `--commit-push` flag, called from sweep) + manual `gh` agent claim flow. Templated — point a different `work_repo.json` at a different private repo and the entire system pivots, zero code changes. `LIFEOS/TOOLS/WorkSweep.ts` and its installer/launchd template ship. |
+| **Skills** | `skills/*/SKILL.md`, `skills/*/Intents/*.md`, `skills/*/Tools/*.ts`, `USER/CUSTOMIZATIONS/SKILLS/` |
+| **Config** | `CONSTITUTION.md` (directly edited) and `settings.json` (generated at SessionStart by `LIFEOS/TOOLS/MergeSettings.ts` from `settings.system.json` + `settings.user.json`) → the release build exports a pinned commit from git objects through the hash-bound allowlist into the `LifeOS/` payload, overlays the public templates + USER scaffold, and checks it |
+| **Notifications** | `LIFEOS/PULSE/pulse.ts` voice handler → ElevenLabs API → `MEMORY/VOICE/voice-events.jsonl` |
+| **Doc Integrity** | `hooks/MicroIntegrity.hook.ts` (Stop, async) → `hooks/lib/micro-integrity.ts`; `hooks/SessionEndMaintenance.hook.ts` (SessionEnd, arch-summary step) → `hooks/handlers/RebuildArchSummary.ts` → `LIFEOS/TOOLS/ArchitectureSummaryGenerator.ts` |
+| **Atlas** | The map of the owned estate: the visual over Census's estate kinds. Census is the asset management system; the collectors and graph queries that fill it live under Census (`LIFEOS/CENSUS/estate/`, run as `Census.ts estate`) (canonical: `LIFEOS/DOCUMENTATION/Atlas/AtlasSystem.md`, v1 2026-07-21). `LIFEOS/CENSUS/estate/` (Estate.ts CLI + Store.ts + Graph.ts (the graph as the record holds it) + Coverage.ts finder leg into Achilles + one collector per source under `collectors/`) → graph rows in the local Replay record, folded by the Census `things-atlas` view (no database of its own since 2026-11-05; per-source observations, gated sync-and-expire) → redacted snapshot → Pulse `/atlas` tab (tier1) via `modules/atlas.ts`; hints via `hooks/AtlasEventCapture.hook.ts` + launchd `com.lifeos.atlas` (15-min tick, WatchPaths); named queries `owns`/`blast`/`exposed`/`stale`/`unregistered` (criterion-16 derived evidence — provider authority API remains the authority). **Credentials are first-class assets** (`kind: credential`, 2026-07-24): the `secrets` collector supplies registry classification plus machine/config-repo holders, the `cloudflare` collector supplies per-worker `secret_text` bindings read from the provider (the authority — most worker secrets are pushed via `wrangler secret put` and appear in no source), and `HOLDS` edges make one relationship answer both directions — `exposed <asset>` for "what would this leak" and `blast credential:X` for "what breaks if I rotate it". Values never enter the graph; `exportSnapshot()` strips credential attrs. Cartography's model, LifeOS-native |
+| **Cassandra** | The risk register. TELOS `## Risks` (life risks `Rn`) + the ThreatModel register (estate risks `R-NNN`, read only through `LIFEOS/CASSANDRA/Estate.ts`) → `Cassandra.ts` joins Achilles entries by `risk_ref`, Atlas assets by canonical key, Socrates questions, SecurityPosture controls and incident links → a shown state per prevent/detect/respond leg that never exceeds the written word → Pulse `/risk` via `modules/cassandra.ts` (`GET /api/cassandra`), the Socrates `telos-risks` adapter, the TELOS summary and the security audit. `Audit-readers` fails on any other reader of either register |
+| **Aegis** | Incident response. The playbooks and the incident record are designed and not built. Will own the playbooks and the `INC-NNNN` incident record, with Pulse `/ir`, monthly stubbed drills, and joins to Cassandra, Achilles, Atlas and Vigil |
+| **Vigil** | The always-on monitoring layer. Every subsystem writes what happened as one event schema (`LIFEOS/VIGIL/Schema.ts`): adapters in `LIFEOS/VIGIL/adapters/` diff each subsystem's own ledger against a cursor, emit to a local outbox, and a forwarder ships to a Worker + D1 store with a bearer per emitter. The five-minute headless tick (`com.lifeos.vigil`) routes by a deterministic severity floor from `USER/VIGIL/policy.json`: critical and high text the principal through Relay under a 24-hour ceiling, medium waits for the digest, low and info show only on Pulse `/vigil`. Every notification is logged back as an event. A missing source or changed shape records a read error, so a blind adapter never reads as a quiet day. Since 2026-10-16 new events are written through Replay `writeEvent()` (`LIFEOS/REPLAY/lib/event.ts`), which records them and hands them to Vigil. The Worker + D1 store is now the Replay cloud record, and the Vigil emitter is a shim being deleted. CLI `bun LIFEOS/VIGIL/Vigil.ts`, skill `Vigil` |
+| **Replay** | The one record of what happened. Writers append through `append()` in `LIFEOS/REPLAY/lib/record.ts` and `writeEvent()` in `lib/event.ts` to per-writer, hash-chained daily segments under `MEMORY/STATVS/`, split by privacy class, on streams registered in `LIFEOS/REPLAY/streams.ts` → the forwarder (`lib/cloud.ts`) ships them to the one cloud record, a Worker + D1 on the install's own Cloudflare account (`LIFEOS/REPLAY/worker/`, Vigil's former store renamed) → registered views in `LIFEOS/REPLAY/views/` (`work`, `things`, `vigil-ledger` and the rest) fold the record back into STATE. `Replay.ts verify`, `drill` and `compare <view>` prove each view rebuilds; `Rewind.ts` rebuilds one past turn. CLI `bun LIFEOS/REPLAY/Replay.ts`, skill `Replay` |
+| **Census** | The register of every noun LifeOS owns or watches. Each noun is one RES with id `<kind>:<key>`; `LIFEOS/CENSUS/genera.ts` is GENERA, the closed list of kinds with their authority, class, states and allowed moves. Census keeps no store: a Replay row that changes a RES carries `subject` and `op`, the writer library refuses a move off the kind's map and records the refusal, and the `things` view (`LIFEOS/REPLAY/views/things.ts`) folds every RES but the ledger kinds (a run, read by id from its own rows) from those rows. Atlas collectors write `observe` rows for the estate kinds (`LIFEOS/CENSUS/estate/Observe.ts`). CLI `bun LIFEOS/CENSUS/Census.ts kinds|list|show <id> [--at T]|situation <id> --at T` |
+| **Location** | Where the principal is, from their iPhone. `here()` in `LIFEOS/LOCATION/Here.ts` is the one reader, never touches the network and falls back to home when the fix is stale. `principalTimezone()`, quiet hours and the away-aware watches follow it; Vigil gets stale, recovered, Worker-down and auth-refused events. |
+| **Dictation** | Push-to-talk into the principal's dictation app, named in `USER/CUSTOMIZATIONS/DICTATION/App.ts`. A Stream Deck plugin (pedal) and a keyboard layer watching Right Ctrl+J (a Hammerspoon module by default, or the layer `USER/CUSTOMIZATIONS/DICTATION/App.ts` names) share the tap-or-hold logic in the external input-handler repository, which starts and stops each app the way it accepts; auto-Enter after a hold reads the app's own history table. `LIFEOS/DICTATION/Dictation.ts setup` rebuilds it on a new Mac from `USER/CUSTOMIZATIONS/DICTATION/`; `check` names the broken piece |
+| **Security Rings** | Who can reach what, by trust ring. Four rings, each holding its members by People record id and one policy (members, answers, skills, data in reach, actions, model lane, caps, logging); anything listed in no ring is Ring 3. The engine `LIFEOS/RINGS/policy.ts` loads and validates the ring files under `USER/SECURITY/RINGS/` (empty templates in `LIFEOS/RINGS/templates/`), resolves a handle to its ring, and gives a conversation the ring of its least-trusted member, recomputed every turn. A missing, malformed or duplicate-member ring file makes it refuse, and callers treat a refusal as Ring 3. Relay answers Ring 1 through a tool-less persona built from Ring 1's `answers`; `Rings.ts relay --apply` rebuilds Relay's chat-only allowlist from Ring 1, and the principal's own allowlist stays pinned by a root-owned file. Limits are enforced in code, never by injection detectors in the message path. CLI `bun LIFEOS/RINGS/Rings.ts validate|list|resolve|conversation|relay` |
+| **Ledger** | Change-tracking authority (canonical: `LIFEOS/DOCUMENTATION/Ledger/LedgerSystem.md`, revived 2.0.0 2026-07-19). `LIFEOS/TOOLS/{CreateUpdate,UpdateIndex}.ts` (shipped; public issue #1954, @pybe) + `hooks/VersionDrift.hook.ts` (drift nag) + `LIFEOS/TOOLS/LedgerDeployEvent.ts` (estate deploy events → `MEMORY/SYSTEMUPDATES/deploys.jsonl`) → registry `MEMORY/SYSTEMUPDATES/` (`YYYY/MM/*.md` + generated `CHANGELOG.md`/`index.json`); integrity-stamp gate in the release versioning step; read surface = Pulse Ledger page |
 
 ## System Self-Management
 
-LifeOS manages its own integrity, security, and documentation through the private System/release skill.
+LifeOS manages its own integrity, security, and documentation through `/ic` and the private release skill.
 
 | Function | Description |
 |----------|-------------|
-| **Integrity Audits** | 16 parallel agents verify broken references across ~/.claude |
+| **Integrity Audits** | `/ic` runs deterministic integrity checks across ~/.claude; `--deep` adds an agent sweep |
 | **Secret Scanning** | TruffleHog credential detection in any directory |
 | **Privacy Validation** | Ensures USER/WORK content isolation from regular skills |
 | **Cross-Repo Validation** | Verifies private/public repository separation |
 | **Documentation Updates** | Records system changes to MEMORY/SYSTEMUPDATES/ |
 
-The System skill runs in the foreground for transparency. Use after major refactoring, before releases, before any git commit to public repos, and after working with USER/WORK content.
+On an install that has it, it runs in the foreground for transparency, after major refactoring, before releases, before any commit to a public repo, and after working with USER/WORK content. Without it, run `/ic` for the same integrity pass.
 
 ---
 
 ## Examples
+
+### Progressive verification across carriers
+
+ISA Test Strategy rows and skill `evals` declarations share Bunker's existing lane/stage executor. Fast checks disable inference; explicit deep checks can select slower asserts or calibrated judges and tournaments. Failed prerequisites gate dependent spending. Codex and Claude Code can invoke this shared tooling; carrier-specific workflow certification additionally requires a real harness adapter and execution receipts. Achilles consumes upstream evidence without rejudging it. See `skills/Assay/References/Progressive.md` for selection, freshness and adapter contracts.
 
 ### One request through every layer
 
 The fastest way to see how the pieces fit is to follow a single ordinary request all the way down. A user tells their DA: **"publish my draft post about typography."** Here is what each architectural layer contributes, in order:
 
 1. **The constitution** (system prompt) sets the non-negotiables first — verify before claiming done, never fabricate, respect the security boundary. Nothing downstream can override these.
-2. **The routing table** (CLAUDE.md) resolves *where* things live — which skill publishes a blog post, where the draft directory sits.
+2. **The routing table** (the Context map) resolves *where* things live — which skill publishes a blog post, where the draft directory sits.
 3. **Memory supplies current state** — who the user is, their writing voice, that this draft was started last week and is nearly finished.
 4. **TELOS supplies ideal state** — a standing goal to publish consistently, which is why the task matters at all.
 5. **A skill does the work** — the publishing skill runs its deterministic steps: build, deploy, wire the assets.
@@ -675,7 +687,7 @@ The running log of the load-bearing choices that shape LifeOS — what we decide
 ### AD-2: Event-sourced work registry (work.json)
 
 - **Decided:** 2026-06-10
-- **Decision:** All `work.json` writes go through `isa-utils.writeRegistry`, which appends a field-level diff event to `MEMORY/STATE/work-events.jsonl`; the derived `work.json` snapshot is a locked fold of that event log (offset-stamped, compacted at 1MB). `readRegistry` serves snapshot+suffix live views; Pulse SSE triggers off an `fs.watch` on STATE with a 100ms poll as fallback.
+- **Decision:** All `work.json` writes go through `isa-utils.writeRegistry`, which appends a field-level diff event to `MEMORY/STATE/work-events.jsonl`; the derived `work.json` snapshot is a locked fold of that event log (offset-stamped; past 1MB the log moves into `STATE/work-events-archive/` and a fresh log starts, so history is kept). `readRegistry` serves snapshot+suffix live views; Pulse SSE triggers off an `fs.watch` on STATE with a 100ms poll as fallback.
 - **Why:** The previous direct-write model lost history and raced under concurrent sessions. Event-sourcing gives an auditable history, conflict-free concurrent writes, and a cheap live feed for the dashboard. Concrete application of AD-1.
 - **Replaced:** Direct full-file `work.json` writes.
 - **Source:** manual (backfill 2026-06-14)
@@ -685,6 +697,8 @@ The running log of the load-bearing choices that shape LifeOS — what we decide
 
 - **Decided:** longstanding; codified 2026-06-14
 - **Decision:** In shell work prefer `rg` over `grep`, `fd` over `find`, `bat` over `cat`, `eza` over `ls`. In-tool work uses the built-in Grep/Glob/Read (Grep already wraps ripgrep). Portable skill code prefers Bun fs APIs; when shelling out, prefer `find` for guaranteed availability.
+- **Amended:** 2026-11-19, because native Claude Code builds (2.1.117 and later) no longer ship the Grep and Glob tools. In-tool work is `Read`, and search runs through Bash with `rg` and `fd`, which works on every build. The Decision above is kept as history. Source: public PR #2836, @gwarf.
+- **Amended:** 2026-12-12: the preference holds when the tool is installed, and Doctor probes `fd`, `bat` and `eza` beside `rg`, naming any that is missing with its install command. Under `LIFEOS/` use `fd -L`, since `LIFEOS/USER` is a symlink `fd` does not follow by default. Source: public issue #3261.
 - **Why:** The modern tools are faster, respect `.gitignore` by default, and have better defaults and output. Describing LifeOS as "built on fast, modern tooling" is a real architectural stance, not cosmetic.
 - **Replaced:** Default `grep`/`find`/`cat`/`ls`.
 - **Source:** manual (backfill 2026-06-14)
@@ -693,7 +707,7 @@ The running log of the load-bearing choices that shape LifeOS — what we decide
 ### AD-4: Four-level effort→model abstraction
 
 - **Decided:** 2026-06-10
-- **Decision:** All Claude-family model routing speaks four effort LEVELS — `max` / `high` / `medium` / `low` — bound to concrete models in exactly one place: `EFFORT_MODEL` in `LIFEOS/TOOLS/models.ts` (today max→Fable, high→Opus, medium→Sonnet, low→Haiku — the max→Fable flip went live 2026-07-01; since 2026-07-06 the main-loop `/model` default is Opus 4.8 with deliberate Fable escalation, the classifier rides `max`, and the AgentInvocation injector closes the inherit leak). Doctrine, hooks, skills, and agents state intent (the level); the mapping resolves the model. v6.18.0 adds a per-task `intelligence` level on `## Features` the dispatch reads (down-route-only, fail-expensive, E1–E5). **Superseded in part (2026-07-11 baseline):** the level table survives solely as the `Inference.ts --level` dial; automatic routing to it (classifier, injector, tier mapping) is removed — model choice is {{DA_NAME}}'s per-dispatch judgment. **Superseded again (2026-07-24, Algorithm v8.8.0):** doctrine now names ROLES, never models. The main-loop default is whatever `/model` is set to (no doc restates it — it moved once and rotted every file that had); a dispatch that OMITS `model` INHERITS that default, which is what "use the best available model" means operationally; execution-class work downshifts RELATIVE to the session default rather than to a named model. Two harness mechanisms make it self-updating: a tier alias resolves to the LATEST model in that tier, and omitted-model dispatches inherit. `EFFORT_MODEL` remains the one place a rung binds to a tier.
+- **Decision:** All Claude-family model routing speaks four effort LEVELS — `max` / `high` / `medium` / `low` — bound to concrete models in exactly one place: `EFFORT_MODEL` in `LIFEOS/TOOLS/models.ts` (today max→Fable, high→Opus, medium→Sonnet, low→Haiku — the max→Fable flip went live 2026-07-01; since 2026-07-06 the main-loop `/model` default is Opus 4.8 with deliberate Fable escalation, the classifier rides `max`, and the AgentInvocation injector closes the inherit leak). Doctrine, hooks, skills, and agents state intent (the level); the mapping resolves the model. v6.18.0 adds a per-task `intelligence` level on `## Features` the dispatch reads (down-route-only, fail-expensive, E1–E5). **Superseded in part (2026-07-11 baseline):** the level table survives solely as the `Inference.ts --level` dial; automatic routing to it (classifier, injector, tier mapping) is removed — model choice is the DA's per-dispatch judgment. **Superseded again (2026-07-24):** doctrine now names ROLES, never models. The main-loop default is whatever `/model` is set to (no doc restates it — it moved once and rotted every file that had); a dispatch that OMITS `model` INHERITS that default, which is what "use the best available model" means operationally; execution-class work downshifts RELATIVE to the session default rather than to a named model. Two harness mechanisms make it self-updating: a tier alias resolves to the LATEST model in that tier, and omitted-model dispatches inherit. `EFFORT_MODEL` remains the one place a rung binds to a tier.
 - **Why:** A model entering/leaving the lineup or changing rungs becomes a one-line edit instead of a sweep across dozens of files. Nothing outside `models.ts` names a Claude model for routing.
 - **Replaced:** Hardcoded model names scattered across hooks/skills/agents.
 - **Source:** manual (backfill 2026-06-14)
@@ -702,8 +716,8 @@ The running log of the load-bearing choices that shape LifeOS — what we decide
 ### AD-5: In-session loop detection via stock hooks, not harness mods
 
 - **Decided:** 2026-06-14
-- **Decision:** Detect tool-call loops (exact-repeat, A-B oscillation, same-tool hammering) with a `*`-matcher PostToolUse hook (`hooks/LoopDetector.hook.ts`) that injects one labeled, one-shot circuit-breaker via `hookSpecificOutput.additionalContext`. State lives in a small per-session JSON file.
-- **Why:** Addresses the #1 complaint cluster (Tool/System Failures) and the self-talk loop. Achieved entirely on the stock Claude Code hook surface — the context-injection capability already exists (proven by `Safety.hook.ts`), so no harness modification is needed. LifeOS deliberately builds on top of the stock harness, never forks it.
+- **Decision:** Detect tool-call loops (exact-repeat, A-B oscillation, same-tool hammering) with a `*`-matcher PostToolUse hook (the LoopDetector hook, deleted 2026-10-25) that injects one labeled, one-shot circuit-breaker via `hookSpecificOutput.additionalContext`. State lives in a small per-session JSON file.
+- **Why:** Interrupts repeated failing tool calls and continued attempts without progress. Achieved entirely on the stock Claude Code hook surface — the context-injection capability already exists (proven by the SessionStart context hook, `hooks/LoadContext.hook.ts`), so no harness modification is needed. LifeOS deliberately builds on top of the stock harness, never forks it.
 - **Replaced:** No in-session loop intervention (failures were only logged post-hoc to observability).
 - **Source:** manual (backfill 2026-06-14)
 <!-- ad-src: manual#loop-detector -->
@@ -718,3 +732,58 @@ The running log of the load-bearing choices that shape LifeOS — what we decide
 - **Source:** manual (2026-07-01)
 <!-- ad-src: manual#the-router -->
 
+
+
+### AD-7: Memory events carry rendered snapshots
+
+- **Decision** — `memory/set` events carry the full rendered document. The fold copies the bytes and applies the redaction filter.
+- **Why** — Copying the rendered snapshot preserves frontmatter and keeps version fields consistent without reconstructing them during the fold.
+<!-- ad-src: 20260816-cortex-ledger-build#D-1 -->
+
+### AD-8: The Cortex ledger uses a dedicated stream
+
+- **Decision** — The ledger stream lives at `MEMORY/LEDGER/cortex-events.jsonl`. The old `memory-writes.jsonl` log is a read-only historical record.
+- **Why** — A separate stream protects the authoritative ledger from observability log rotation.
+<!-- ad-src: 20260816-cortex-ledger-build#D-2 -->
+
+### AD-9: State is text — SQLite only for files owned by other software, or Atlas's audited case
+
+- **Decided:** 2026-08-30
+- **Decision:** LifeOS-owned state is plain text: JSONL for append-shaped state (AD-1), one atomically-rewritten JSON file for small mutable state, with a folded snapshot when a log needs a fast latest view (AD-2). `bun:sqlite` is permitted in exactly two cases: reading a database another program owns (macOS `chat.db`), and Atlas, whose graph store passed a named concurrency audit (2026-07-21). Any new SQLite store needs its own named justification in its ISA's Decisions, or it is a defect. Primitives: `LIFEOS/TOOLS/TextStore.ts`.
+- **Amended:** 2026-11-05, because Atlas keeps no database any more: its graph lives as rows in the Replay record, folded by the Census `things-atlas` view (Atlas F7 phase 2), so Atlas's exception has lapsed and reading a database another program owns is the only standing case. Replay's cloud month index is a Cloudflare D1 (SQLite) database under its own named justification in the Replay ISA Decisions (2026-12-01): it is a derived, rebuildable index over the R2 segments that hold the rows, never where a row lives.
+- **Why** — A named allowlist makes each storage exception reviewable and prevents tools from copying an exception that does not apply.
+- **Replaced:** Per-tool judgment calls that defaulted to the nearest existing store.
+<!-- ad-src: manual#state-is-text -->
+
+### AD-10: The Router, second definition — model-and-agent routing is a named system
+
+- **Decided:** 2026-09-10
+- **Decision:** The routing that happens on every dispatch — an agent named for the model it runs, its lane resolved in `LIFEOS/TOOLS/models.ts`, the helper spawning the vendor at the stated effort, the trail showing what ran — is named **the Router** and documented as a first-class system. Agents are called by their model (Max → Astra); a spoken level ("max intelligence") is a registry alias (`INTELLIGENCE_AGENT`), never an agent's name.
+- **Why:** principal directive, 2026-09-10. The behavior existed across five files with no name after AD-6's Router was retired; naming it makes lineup changes, agent naming, and dispatch evidence one legible system with a parity check.
+- **Replaced:** The unnamed state after AD-6's supersession. AD-6 stays as recorded; its classifier is not resurrected — the Router decides who runs a piece of work, never how much effort a prompt deserves.
+<!-- ad-src: manual#the-router-2 -->
+
+### AD-11: Replay — one record of state; every other state file is a view
+
+- **Decided:** 2026-10-15
+- **Decision:** Everything that happens in LifeOS and in every app in its ecosystem is written once to Replay (`LIFEOS/DOCUMENTATION/Replay/ReplaySystem.md`), an append-only JSONL record under `MEMORY/STATVS/`, stored as per-process hash-chained segments split by privacy class. Every other piece of state, everything in `MEMORY/STATE/` included, is a registered view folded from that record, and the standing test is that deleting STATE and rebuilding it from Replay loses nothing. Product data in each app's own database, databases other software owns (such as `chat.db`), code and doctrine (git) and secrets stay outside it, each with its own authority; Claude Code sessions are imported in full (see Amended). AD-9 still binds: the record is text. Replay is a record, not a state machine (2026-10-16): a state machine structures work and refuses moves that are not allowed, while Replay rules on no move and records every move that was made, so a past situation can be rebuilt from the record and what its rows point to, then replayed with a fix to prove it retroactively.
+- **Amended:** 2026-10-16, because the record is not a local system. The authority is one cloud record on the install's own Cloudflare account; the segments under `MEMORY/STATVS/` are per-writer daily segments that spool to it. Claude Code sessions are imported in full rather than kept outside. There is no customer class: customer information never enters. Nothing is removed by age; the one audited erasure route is the only removal. Mechanics live in `ReplaySystem.md`, not here.
+- **Amended:** 2026-11-03, because counting every STATE file measured traffic, not gaps. The standing test is now that no history is lost: a store manifest declares each path history, derived, ephemeral or blob, and only history held nowhere but a deletable file counts as loss. Caches, indexes and short-lived buffers stay in STATE, declared and checked, without needing to be views.
+- **Why:** the principal directed that one system be the absolute authoritative state system for all of LifeOS and everything in its ecosystem. AD-1 and AD-2 established append-and-fold for one registry, but every subsystem then built its own record (dozens of files with their own locks and their own folds), STATE was documented as ephemeral, and `work-events.jsonl` was truncated on every compaction until 2026-10-15. Vigil was meant to be one log, but it copies summaries from private ledgers after the fact and cannot hold restricted data, so it could not be the record.
+- **Replaced:** Per-subsystem ledgers and the "STATE is ephemeral" principle. AD-1 and AD-2 stay as recorded; AD-2's work registry becomes the first system to move into Replay.
+<!-- ad-src: manual#replay -->
+
+### AD-12: Census — every noun is one RES; GENERA is its closed kinds; Replay is its change log
+
+- **Decided:** 2026-10-17
+- **Decision:** Every noun LifeOS owns or watches is one object type, a **RES** (Latin "thing"), with one shape: an id `<kind>:<key>`, a kind, a title, a `state`, a parent, typed links, a privacy class that can only be raised, an authority, and per-kind data. **GENERA** (`LIFEOS/CENSUS/genera.ts`) is the closed registry of kinds; each declares its authority (`record`, `git` or `observed`), class, id scheme, states and allowed moves, and a row naming an unregistered kind is refused. **Census** is the register of every RES (`LIFEOS/DOCUMENTATION/Census/CensusSystem.md`). It keeps no store of its own: a Replay row that changes a RES carries `subject` and `op` (create, set, move, link, unlink, observe, retire), and one generic fold, the `things` view, computes every RES from those rows. A move off a kind's map is refused by the writer library and the refusal is recorded; Replay still rules on nothing. The cloud record carries `subject` and `op` from schema v4; old rows are never rewritten, and their subjects are derived into the index only. A RES never copies git prose, secret values, customer content or another program's database; it points at them.
+- **Why** — A common object shape lets consumers join observations about the same subject across systems. Centralized identifiers and state transitions replace subsystem-specific conventions.
+- **Replaced:** A store, an id scheme, a status vocabulary and a fold per subsystem. Atlas's "system of record" role for the estate becomes the observed estate kinds; Atlas stays the collector and the graph query engine. AD-11 stands: Census is a set of views over the record, never a second authority.
+<!-- ad-src: manual#censvs -->
+
+## Related
+
+- **Concept:** `LifeOs/HillClimbing.md` (the quality loop; see § Quality loop above).
+- **Feeds me:** `LifeOs/LifeOsThesis.md` (why LifeOS exists).
+- **I feed:** the per-component docs named in § Quality loop: `Assay/AssaySystem.md`, `Assay/Records.md`, `ISA/ISASystem.md`, `Errata/ErrataSystem.md`, `Upgrades/UpgradesSystem.md`, `Vigil/VigilSystem.md`.
+- **ISA:** `ISA/ISASystem.md`.

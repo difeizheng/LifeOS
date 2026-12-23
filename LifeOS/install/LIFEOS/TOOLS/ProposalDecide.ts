@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 /**
+ * @version 1.0.0.4
  * ProposalDecide — the shipped exit path for human-gated memory proposals.
  *
  * The memory reviewer auto-applies rows at or above the confidence threshold.
@@ -11,7 +12,7 @@
  *
  * This CLI is a thin driver over the decision writers in
  * `LIFEOS/PULSE/lib/memory-proposals.ts`. The transitions, the target pinning,
- * and the observability logging all live there, so a Pulse or Hermes surface can
+ * and the observability logging all live there, so a Pulse or channel surface can
  * offer the same four decisions without reimplementing any of it.
  *
  * A row is addressed by its list index (1-based, as printed) or by its id.
@@ -24,7 +25,7 @@
  *   bun ProposalDecide.ts --accept 2                   # apply the row's own text to its target
  *   bun ProposalDecide.ts --reject 2                   # close it, write nothing
  *   bun ProposalDecide.ts --edit 2 "better wording"    # apply alternate text instead
- *   bun ProposalDecide.ts --applied-elsewhere 2 --note "landed in skills/_COFFEE/SKILL.md"
+ *   bun ProposalDecide.ts --applied-elsewhere 2 --note "landed in the coffee skill instructions"
  *
  * Exit codes: 0 decision made or list printed, 1 bad usage or refused decision.
  */
@@ -37,11 +38,12 @@ import {
   type DecisionResult,
   type ProposalRow,
 } from "../PULSE/lib/memory-proposals";
+import { getClaudeDir } from "./Paths"; // public issue #1974 @sabo961, PR #1918 @PigLardLord
 
 const HOME = process.env.HOME ?? "";
 
 function shortFile(row: ProposalRow): string {
-  return row.target_file.replace(`${HOME}/.claude/`, "").replace(/^.*\/LIFEOS\//, "LIFEOS/");
+  return row.target_file.replace(`${getClaudeDir()}/`, "").replace(/^.*\/LIFEOS\//, "LIFEOS/");
 }
 
 function truncate(s: string, n: number): string {
@@ -82,6 +84,7 @@ function report(action: string, selector: string, result: DecisionResult): numbe
     console.log(`  applied to ${shortFile(row)}`);
   }
   if (row.resolution_note) console.log(`  note: ${row.resolution_note}`);
+  if (result.warning) console.error(`  warning: ${result.warning}`);
   return 0;
 }
 

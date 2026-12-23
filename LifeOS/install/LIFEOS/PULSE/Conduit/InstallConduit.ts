@@ -9,25 +9,47 @@
  *   bun InstallConduit.ts --status     show launchd state
  */
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
-import { homedir } from "node:os"
+import { existsSync, mkdirSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { loadConfig } from "./config.ts"
 import { DATA_ROOT } from "./paths.ts"
 import * as systemd from "../../TOOLS/lib/SystemdUser"
+import { installVerb } from "../../TOOLS/lib/InstallVerb"
+import { agentPath, writeAgent } from "../../TOOLS/lib/LaunchAgent"
+import { installRootEnv } from "../../WORKFLOWS/engine/schedule-install.ts"
 
 const LABEL = "com.lifeos.conduit"
-const PLIST = join(homedir(), "Library", "LaunchAgents", `${LABEL}.plist`)
+const PLIST = agentPath(LABEL)
 const CONDUIT = join(import.meta.dir, "conduit.ts")
 const LOG_DIR = join(DATA_ROOT, "logs")
-const BUN = process.execPath // the bun binary currently running
+// The bun on PATH, not process.execPath: under Homebrew execPath resolves to the
+// version-pinned Cellar path, which the next `brew upgrade bun` deletes and the
+// job dies with it. The PATH entry is a symlink that survives upgrades.
+// public PR #2208, @pai-scaffolde
+const BUN = Bun.which("bun") ?? process.execPath
 
 /** Escape a string for safe interpolation into a plist XML <string> value. */
 function escapeXml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
 }
 
-function plistBody(intervalSec: number): string {
+/** launchd gives jobs only /usr/bin:/bin:/usr/sbin:/sbin; the capture job spawns gh
+ *  and other Homebrew tools, so bake the installer's PATH the way InstallConduitInsight
+ *  does (SOC-0060 flagged the capture job as PATH-less, 2026-09-15). */
+function launchdPath(): string {
+  const base = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+  const current = (process.env.PATH ?? "").split(":").filter(Boolean)
+  return [...new Set([...current, ...base])].join(":")
+}
+
+/** The install-root variables (CLAUDE_CONFIG_DIR, LIFEOS_DIR) the installing process was given, as plist entries.
+ *  launchd starts the job with only the plist's environment, so an isolated install's job would otherwise resolve
+ *  `~/.claude`. A default install gets none, so its plist is unchanged (public issue #2481, @DolphusCY). */
+export function rootEnvEntries(env: NodeJS.ProcessEnv = process.env, home?: string): string {
+  return Object.entries(installRootEnv(env, home)).map(([k, v]) => `\n    <key>${k}</key><string>${escapeXml(v)}</string>`).join("")
+}
+
+export function plistBody(intervalSec: number, env: NodeJS.ProcessEnv = process.env): string {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -45,6 +67,10 @@ function plistBody(intervalSec: number): string {
   <key>Nice</key><integer>10</integer>
   <key>StandardOutPath</key><string>${escapeXml(join(LOG_DIR, "conduit.out.log"))}</string>
   <key>StandardErrorPath</key><string>${escapeXml(join(LOG_DIR, "conduit.err.log"))}</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>${escapeXml(launchdPath())}</string>${rootEnvEntries(env)}
+  </dict>
 </dict>
 </plist>
 `
@@ -53,7 +79,7 @@ function plistBody(intervalSec: number): string {
 function install(): void {
   mkdirSync(LOG_DIR, { recursive: true })
   const intervalSec = loadConfig().pollIntervalSec
-  writeFileSync(PLIST, plistBody(intervalSec))
+  writeAgent(LABEL, plistBody(intervalSec))
   try {
     execFileSync("launchctl", ["unload", PLIST], { stdio: "ignore" })
   } catch {
@@ -97,7 +123,7 @@ async function linuxSpec(): Promise<systemd.UnitSpec> {
   return {
     label: LABEL,
     description: "LifeOS Conduit capture",
-    // BUN is process.execPath, already absolute — no `which` lookup needed.
+    // BUN is already absolute (resolved at the top) — no `which` lookup needed.
     exec: [BUN, CONDUIT, "capture"],
     logPath: join(LOG_DIR, "conduit.out.log"),
     errLogPath: join(LOG_DIR, "conduit.err.log"),
@@ -114,8 +140,10 @@ async function linuxMain(a: string | undefined): Promise<void> {
   if (!(await systemd.install(spec, log))) process.exit(1)
 }
 
-const arg = process.argv[2]
-if (systemd.isLinux()) await linuxMain(arg)
-else if (arg === "--uninstall") uninstall()
-else if (arg === "--status") status()
-else install()
+if (import.meta.main) {
+  const arg = installVerb(process.argv, "InstallConduit")
+  if (systemd.isLinux()) await linuxMain(arg)
+  else if (arg === "--uninstall") uninstall()
+  else if (arg === "--status") status()
+  else install()
+}
